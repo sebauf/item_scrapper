@@ -13,8 +13,49 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **Infrastructure** (`infra/`): MongoDB 7 in Docker with a named volume for persistence (local dev)
 - **Kubernetes** (`k8s/`): Kustomize manifests deploying the full stack (frontend, Airflow, MongoDB, Postgres) in a `price-tracker` namespace
 
-## Skills (`.claude/skills/`)
+## Claude Code harness (`.claude/`, versioned)
 
+Cloud sessions get it from the clone; `.gitignore` lets through only
+`skills/`, `hooks/` and `settings.json` (`settings.local.json` stays personal).
+
+- `settings.json` — `permissions.allow` (tests, typechecks, builds, read-only
+  git; a cloud session reads it only when it has a single repository) and the
+  two hooks below.
+- `hooks/session-start.sh` (**SessionStart**, cloud only via
+  `CLAUDE_CODE_REMOTE`, synchronous, ~20 s cold): `npm ci` in the five Node
+  components (like CI — `npm install` could rewrite a lockfile) and
+  `pipeline/.venv` from `requirements-dev.txt` (the system Python refuses pip,
+  PEP 668), in parallel; the venv is put first on the session's `PATH`
+  through `$CLAUDE_ENV_FILE`. Idempotent: each install keeps a hash of the
+  files that decide it (the script itself, manifest, lockfile /
+  requirements) inside the directory it fills, and is skipped while they
+  match — resume, `/clear` and compaction reinstall nothing. A failed install
+  fails the hook and leaves no hash, so the next session retries it.
+- `hooks/first-prompt-grilling.py` (**UserPromptSubmit**, every session): on
+  the session's first human prompt, adds the instruction to run the
+  `grilling` skill before acting. Skipped for a prompt starting with `/`, one
+  containing `#nogrill`, or with `CLAUDE_NO_GRILL=1` in the environment (set
+  it on an environment that serves unattended sessions — scheduled tasks —
+  where nobody would answer). Never blocks a prompt: any error → no output.
+
+### Skills (`.claude/skills/`)
+
+Third-party skills are copied unmodified from skills.sh; source, commit and
+update procedure in `.claude/skills/THIRD_PARTY.md`, licence (MIT) in each
+folder.
+
+- `grill-me` / `grilling` (mattpocock/skills) — interview in rounds until a
+  shared understanding, facts looked up by the agent, decisions left to the
+  user. `grill-me` is `disable-model-invocation` (human-only, `/grill-me`)
+  and only delegates to `grilling`, which is what the hook asks for.
+- `domain-driven-design` (wondelai/skills) — strategic and tactical modelling
+  after Evans: ubiquitous language, bounded contexts, aggregates, events.
+- `clean-ddd-hexagonal` (ccheney/robust-skills) — layers, dependency
+  direction, ports/adapters, CQRS, outbox.
+  Both DDD skills are generic: where they disagree with a deliberate
+  convention of this repo (this file, `clean-code`), **the repo wins** — e.g.
+  the backend read side queries Mongo directly, with no aggregate or
+  repository, because it has no invariant to protect.
 - `clean-code` — review and refactoring against Uncle Bob's *Clean Code*
   principles (`references/uncle-bob.md`, chapter by chapter, applied on every
   review; functions over ~20 lines must be justified, not automatically

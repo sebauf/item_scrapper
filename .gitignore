@@ -32,7 +32,10 @@ playwright-report/
 .DS_Store
 Thumbs.db
 
-# Claude Code — réglages et état locaux ignorés ; seuls les skills du projet
-# sont versionnés (les sessions cloud les reçoivent avec le clone).
+# Claude Code — réglages et état locaux ignorés (settings.local.json…) ; le
+# harness du projet est versionné (les sessions cloud le reçoivent avec le
+# clone) : skills, hooks et settings.json.
 .claude/*
 !.claude/skills/
+!.claude/hooks/
+!.claude/settings.json
