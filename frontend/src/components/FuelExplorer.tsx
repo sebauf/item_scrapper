@@ -183,7 +183,10 @@ export function FuelExplorer({ params, result }: FuelExplorerProps) {
         </p>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
+      {/* `grid-cols-1` (= minmax(0, 1fr)) et non la colonne implicite `auto` :
+          celle-ci s'élargit jusqu'au plus long nom ou adresse en `truncate`
+          (nowrap), et les cartes débordent de l'écran sur mobile. */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
         <div className="relative h-[55vh] lg:h-[calc(100vh-14rem)] overflow-hidden rounded-2xl border border-border">
           <FuelMap
             center={{ lat: params.lat, lng: params.lng }}
