@@ -3,8 +3,16 @@ import 'leaflet/dist/leaflet.css';
 import L from 'leaflet';
 import { useEffect, useMemo, useRef } from 'react';
 import { Circle, MapContainer, Marker, Popup, TileLayer, useMap, useMapEvents } from 'react-leaflet';
-import type { FuelCode, FuelStation } from '@/lib/api';
-import { formatDistance, fuelOf, googleMapsUrl, stationLabel, type PriceTier } from '@/lib/fuel';
+import type { ChargingStation, FuelCode, FuelStation } from '@/lib/api';
+import {
+  chargingPinLabel,
+  formatDistance,
+  fuelOf,
+  googleMapsUrl,
+  stationLabel,
+  type PriceTier,
+} from '@/lib/fuel';
+import { ChargeOffers } from './ChargingStationList';
 import { FuelBadge } from './FuelStationList';
 
 /**
@@ -28,6 +36,8 @@ export interface FuelMapProps {
   stations: FuelStation[];
   fuel: FuelCode | null;
   tierOf: (price: number) => PriceTier | null;
+  /** Bornes de recharge (électricité) : affichées à la place des stations quand il y en a. */
+  chargingStations?: ChargingStation[];
   selectedId: string | null;
   onSelect: (id: string) => void;
   onMoveEnd: (center: { lat: number; lng: number }) => void;
@@ -57,6 +67,18 @@ function markerFor(station: FuelStation, fuel: FuelCode | null, tierOf: FuelMapP
   return pinIcon(label, tone, active);
 }
 
+function chargingMarkerFor(station: ChargingStation, tierOf: FuelMapProps['tierOf'], active: boolean) {
+  const tone = station.minPricePerKwh === null ? 'neutral' : (tierOf(station.minPricePerKwh) ?? 'neutral');
+  return pinIcon(chargingPinLabel(station), tone, active);
+}
+
+/** Ce que la carte sait d'un repère pour voler jusqu'à lui. */
+interface Located {
+  id: string;
+  latitude: number;
+  longitude: number;
+}
+
 function Recenter({ center, radiusKm }: Pick<FuelMapProps, 'center' | 'radiusKm'>) {
   const map = useMap();
   useEffect(() => {
@@ -79,7 +101,7 @@ function FocusSelected({
   station,
   markers,
 }: {
-  station: FuelStation | null;
+  station: Located | null;
   markers: React.RefObject<Map<string, L.Marker>>;
 }) {
   const map = useMap();
@@ -103,15 +125,23 @@ export default function FuelMap({
   stations,
   fuel,
   tierOf,
+  chargingStations = [],
   selectedId,
   onSelect,
   onMoveEnd,
 }: FuelMapProps) {
   const markers = useRef(new Map<string, L.Marker>());
-  const selected = useMemo(
-    () => stations.find((station) => station.id === selectedId) ?? null,
-    [stations, selectedId],
+  const selected = useMemo<Located | null>(
+    () =>
+      stations.find((station) => station.id === selectedId) ??
+      chargingStations.find((station) => station.id === selectedId) ??
+      null,
+    [stations, chargingStations, selectedId],
   );
+  const register = (id: string) => (marker: L.Marker | null) => {
+    if (marker) markers.current.set(id, marker);
+    else markers.current.delete(id);
+  };
 
   return (
     <MapContainer
@@ -144,10 +174,7 @@ export default function FuelMap({
             icon={markerFor(station, fuel, tierOf, station.id === selectedId)}
             zIndexOffset={station.id === selectedId ? 1000 : 0}
             eventHandlers={{ click: () => onSelect(station.id) }}
-            ref={(marker) => {
-              if (marker) markers.current.set(station.id, marker);
-              else markers.current.delete(station.id);
-            }}
+            ref={register(station.id)}
           >
             <Popup>
               <div className="flex flex-col items-start gap-1 min-w-48">
@@ -170,6 +197,44 @@ export default function FuelMap({
                     />
                   ))}
                 </div>
+                <div className="flex gap-3 text-xs">
+                  <a
+                    href={`https://www.openstreetmap.org/directions?to=${station.latitude},${station.longitude}`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Itinéraire ↗
+                  </a>
+                  <a href={googleMapsUrl(station)} target="_blank" rel="noreferrer">
+                    Google Maps ↗
+                  </a>
+                </div>
+              </div>
+            </Popup>
+          </Marker>
+        );
+      })}
+      {chargingStations.map((station) => {
+        const label = stationLabel(station);
+        return (
+          <Marker
+            key={station.id}
+            position={[station.latitude, station.longitude]}
+            title={label.title}
+            icon={chargingMarkerFor(station, tierOf, station.id === selectedId)}
+            zIndexOffset={station.id === selectedId ? 1000 : 0}
+            eventHandlers={{ click: () => onSelect(station.id) }}
+            ref={register(station.id)}
+          >
+            <Popup>
+              <div className="flex flex-col items-stretch gap-1 min-w-56 max-w-72">
+                <p className="font-semibold">
+                  {label.title}
+                  {label.detail && <span className="font-normal opacity-70"> · {label.detail}</span>}
+                </p>
+                <p>{station.address || 'Adresse inconnue'}</p>
+                <p className="text-xs opacity-70">{formatDistance(station.distanceKm)}</p>
+                <ChargeOffers station={station} />
                 <div className="flex gap-3 text-xs">
                   <a
                     href={`https://www.openstreetmap.org/directions?to=${station.latitude},${station.longitude}`}
