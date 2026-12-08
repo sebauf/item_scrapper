@@ -1,11 +1,13 @@
 import type { ChargeOffer, ChargingStation } from '@/lib/api';
-import { formatDate } from '@/lib/format';
+import { formatDate, formatHour } from '@/lib/format';
 import {
+  FEES_VARY_LABEL,
   formatDistance,
   formatFee,
   formatPower,
   googleMapsUrl,
   offerPriceLabel,
+  offerPriceRangeLabel,
   offerSummary,
   PRICE_SOURCE_LABELS,
   stationLabel,
@@ -32,8 +34,11 @@ function distinct(values: (string | null)[]): string[] {
  * Le texte et le lien du tarif sont souvent les mêmes pour toutes les offres
  * d'une station : affichés une fois, sous les offres. Le texte n'existe que
  * quand le prix ne vient pas de QualiCharge (cf. pipeline/src/fuel/charging).
+ *
+ * `priceAt` : instant auquel le backend a lu les tarifs qui changent selon
+ * l'heure — le prix affiché est celui de cette heure-là.
  */
-export function ChargeOffers({ station }: { station: ChargingStation }) {
+export function ChargeOffers({ station, priceAt }: { station: ChargingStation; priceAt: string | null }) {
   const texts = distinct(station.offers.map((offer) => offer.tariffText));
   const urls = distinct(station.offers.map((offer) => offer.tariffUrl));
 
@@ -41,7 +46,7 @@ export function ChargeOffers({ station }: { station: ChargingStation }) {
     <div className="space-y-1.5">
       <ul className="space-y-1">
         {station.offers.map((offer, index) => (
-          <OfferLine key={index} offer={offer} />
+          <OfferLine key={index} offer={offer} priceAt={priceAt} />
         ))}
       </ul>
       {texts.map((text) => (
@@ -64,7 +69,8 @@ export function ChargeOffers({ station }: { station: ChargingStation }) {
   );
 }
 
-function OfferLine({ offer }: { offer: ChargeOffer }) {
+function OfferLine({ offer, priceAt }: { offer: ChargeOffer; priceAt: string | null }) {
+  const range = offerPriceRangeLabel(offer);
   return (
     <li className="text-xs">
       <div className="flex items-baseline justify-between gap-2">
@@ -73,7 +79,7 @@ function OfferLine({ offer }: { offer: ChargeOffer }) {
           className={`shrink-0 tabular-nums ${offer.pricePerKwh === null ? 'text-faint' : 'font-semibold text-foreground'}`}
           title={offer.priceSource ? PRICE_SOURCE_LABELS[offer.priceSource] : undefined}
         >
-          {offerPriceLabel(offer)}
+          {offerPriceLabel(offer, priceAt)}
           {offer.priceSource === 'irve' && (
             <span aria-label="prix lu dans un texte libre, à vérifier" className="text-faint">
               {' '}
@@ -82,17 +88,21 @@ function OfferLine({ offer }: { offer: ChargeOffer }) {
           )}
         </span>
       </div>
-      {offer.fees.map((fee) => (
-        <p key={`${fee.kind}-${fee.afterMinutes}`} className="text-right text-[11px] text-muted">
+      {range && <p className="text-right text-[11px] text-muted">{range}</p>}
+      {offer.fees.map((fee, index) => (
+        <p key={index} className="text-right text-[11px] text-muted">
           {formatFee(fee)}
         </p>
       ))}
+      {offer.feesVaryByHour && <p className="text-right text-[11px] text-faint">{FEES_VARY_LABEL}</p>}
     </li>
   );
 }
 
 export interface ChargingStationListProps {
   stations: ChargingStation[];
+  /** Instant de lecture des tarifs selon l'heure (réponse du backend). */
+  priceAt: string | null;
   /** Réseau filtré, null = tous — sert seulement à expliquer une liste vide. */
   brand: string | null;
   minPowerKw: number | null;
@@ -107,6 +117,7 @@ export interface ChargingStationListProps {
  */
 export function ChargingStationList({
   stations,
+  priceAt,
   brand,
   minPowerKw,
   tierOf,
@@ -131,6 +142,7 @@ export function ChargingStationList({
         const label = stationLabel(station);
         const price = stationPriceLabel(station);
         const tier = station.minPricePerKwh === null ? null : tierOf(station.minPricePerKwh);
+        const hourly = priceAt !== null && station.offers.some((offer) => offer.pricePerKwhRange !== null);
         const operator =
           station.operator !== null && station.operator !== station.brand ? station.operator : null;
 
@@ -163,16 +175,19 @@ export function ChargingStationList({
                   </p>
                 </div>
                 {price !== null && (
-                  <p
-                    className={`text-base font-bold tabular-nums shrink-0 ${tier ? TIER_CLASSES[tier] : 'text-foreground'}`}
-                  >
-                    {price}
-                  </p>
+                  <div className="shrink-0 text-right">
+                    <p
+                      className={`text-base font-bold tabular-nums ${tier ? TIER_CLASSES[tier] : 'text-foreground'}`}
+                    >
+                      {price}
+                    </p>
+                    {hourly && <p className="text-[11px] text-muted">à {formatHour(priceAt)}</p>}
+                  </div>
                 )}
               </div>
             </button>
             <div className="px-4 pb-3 pr-14">
-              <ChargeOffers station={station} />
+              <ChargeOffers station={station} priceAt={priceAt} />
               <p className="mt-1.5 text-[11px] text-faint">
                 {operator && <>Opérateur {operator} · </>}
                 {station.updatedAt ? `Données de l’aménageur du ${formatDate(station.updatedAt)}` : 'Date de mise à jour inconnue'}

@@ -13,7 +13,7 @@ import type {
   ShortageOutlook,
   ShortageRiskLevel,
 } from './api';
-import { DISPLAY_TIME_ZONE } from './format';
+import { DISPLAY_TIME_ZONE, formatHour } from './format';
 
 /**
  * Logique d'affichage de la carte des carburants — tout ce qui se teste sans
@@ -362,22 +362,62 @@ export function formatPower(kw: number): string {
  * Frais hors énergie, en plus du prix au kWh. Le backend les donne par heure ;
  * les opérateurs les affichent à la minute (« 0,10 €/min après 45 min »), qui
  * est l'unité dans laquelle on raisonne devant la borne.
+ *
+ * La congestion (Tesla surtout) ne s'applique que station saturée et batterie
+ * assez pleine : ses seuils font partie du frais. On ne sait pas si la station
+ * l'est en ce moment — aucune source ouverte ne publie son taux d'occupation.
  */
 export function formatFee(fee: ChargeFee): string {
   if (fee.kind === 'flat') return `+ ${euros.format(fee.price)} par recharge`;
-  const what = fee.kind === 'time' ? 'de charge' : 'd’occupation';
-  const after = fee.afterMinutes ? ` après ${fee.afterMinutes} min` : '';
-  return `+ ${euros.format(fee.price / 60)}/min ${what}${after}`;
+  return `+ ${euros.format(fee.price / 60)}/min ${feeCondition(fee)}${feeWindow(fee)}`;
 }
+
+function feeCondition(fee: ChargeFee): string {
+  if (fee.kind === 'time') return 'de charge';
+  if (fee.kind === 'parking') return 'd’occupation';
+  // Espaces insécables : « ≥ » ne doit pas finir seul une ligne.
+  const atLeast = (percent: number) => `≥\u00a0${percent}\u00a0%`;
+  const conditions = [
+    `station saturée${fee.minOccupancyPercent !== null ? ` (${atLeast(fee.minOccupancyPercent)})` : ''}`,
+    ...(fee.minBatteryPercent !== null ? [`batterie ${atLeast(fee.minBatteryPercent)}`] : []),
+  ];
+  return `si ${conditions.join(' et ')}`;
+}
+
+/** « après 10 min », « de 10 à 40 min », « les 40 premières min ». */
+function feeWindow(fee: ChargeFee): string {
+  const { afterMinutes: after, untilMinutes: until } = fee;
+  if (after && until) return `, de ${after} à ${until} min`;
+  if (until) return `, les ${until} premières min`;
+  return after ? `, après ${after} min` : '';
+}
+
+/** Mention sous les frais d'une offre dont les frais changent selon l'heure. */
+export const FEES_VARY_LABEL = 'Frais variables selon l’heure';
 
 function isFree(offer: Pick<ChargeOffer, 'free' | 'pricePerKwh'>): boolean {
   return offer.pricePerKwh === 0 || (offer.free && offer.pricePerKwh === null);
 }
 
-/** Prix d'une offre, ou ce qu'on en sait. */
-export function offerPriceLabel(offer: ChargeOffer): string {
+/**
+ * Prix d'une offre, ou ce qu'on en sait. Un prix qui change selon l'heure
+ * dit l'heure à laquelle il vaut (`priceAt`, instant de la recherche, heure de
+ * Paris) : la page peut rester ouverte longtemps.
+ */
+export function offerPriceLabel(offer: ChargeOffer, priceAt: string | null = null): string {
   if (isFree(offer)) return 'Gratuit';
-  return offer.pricePerKwh === null ? 'Tarif non communiqué' : formatKwhPrice(offer.pricePerKwh);
+  if (offer.pricePerKwh === null) return 'Tarif non communiqué';
+  const at = offer.pricePerKwhRange !== null && priceAt !== null ? ` à ${formatHour(priceAt)}` : '';
+  return `${formatKwhPrice(offer.pricePerKwh)}${at}`;
+}
+
+const kwhAmount = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 3 });
+
+/** « 0,22–0,53 €/kWh selon l'heure », null si le prix ne change pas. */
+export function offerPriceRangeLabel(offer: Pick<ChargeOffer, 'pricePerKwhRange'>): string | null {
+  const range = offer.pricePerKwhRange;
+  if (range === null) return null;
+  return `${kwhAmount.format(range.min)}–${kwhAmount.format(range.max)} €/kWh selon l’heure`;
 }
 
 /** « 12 × 22 kW · Type 2, Combo CCS » */

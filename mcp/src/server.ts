@@ -71,7 +71,11 @@ lieu des stations-service : points de charge identiques regroupés, puissance,
 prises et prix TTC au kWh hors abonnement — déclaré par l'opérateur
 (QualiCharge), ou lu dans le tarif qu'il publie et alors à vérifier, ou non
 communiqué. minPowerKw filtre la puissance (50 = charge rapide). Les frais de
-temps ou de stationnement s'ajoutent au prix au kWh. Une borne ne peut pas être
+temps ou de stationnement s'ajoutent au prix au kWh. Certains tarifs changent
+selon l'heure : le prix donné est celui de l'heure de la recherche, avec la
+fourchette de la semaine — pour une recharge plus tard, le dire à l'utilisateur.
+Les frais de congestion ne s'appliquent que si la station est saturée, ce
+qu'aucune source ne publie en direct. Une borne ne peut pas être
 mise en favori : les favoris et leurs alertes ne concernent que les carburants.
 
 Les stations favorites sont personnelles. list_favorite_stations donne, pour

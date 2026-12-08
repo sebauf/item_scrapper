@@ -10,6 +10,7 @@ import {
   formatFuelStationSearch,
 } from './format-fuel.js';
 import {
+  aChargeFee,
   aChargeOffer,
   aChargingStation,
   aFavoriteStationDetailsList,
@@ -156,10 +157,23 @@ describe('bornes de recharge', () => {
   });
 
   it('donne les frais horaires à la minute, après le prix de l’énergie', () => {
-    assert.equal(formatChargeFee({ kind: 'parking', price: 6, afterMinutes: 45 }), '+ 0.1 €/min d’occupation après 45 min');
-    assert.equal(formatChargeFee({ kind: 'flat', price: 1, afterMinutes: null }), '+ 1 € par recharge');
+    assert.equal(
+      formatChargeFee(aChargeFee({ kind: 'parking', price: 6, afterMinutes: 45 })),
+      '+ 0.1 €/min d’occupation après 45 min',
+    );
+    assert.equal(formatChargeFee(aChargeFee({ kind: 'flat', price: 1 })), '+ 1 € par recharge');
+    assert.equal(
+      formatChargeFee(aChargeFee({ kind: 'parking', price: 4, afterMinutes: 10, untilMinutes: 40 })),
+      '+ 0.067 €/min d’occupation de 10 à 40 min',
+    );
+    assert.equal(
+      formatChargeFee(
+        aChargeFee({ kind: 'congestion', price: 30, afterMinutes: 5, minBatteryPercent: 80, minOccupancyPercent: 85 }),
+      ),
+      '+ 0.5 €/min si station saturée (≥ 85 %) et batterie ≥ 80 % après 5 min',
+    );
     assert.match(
-      formatChargeOffer(aChargeOffer({ fees: [{ kind: 'time', price: 3, afterMinutes: null }] })),
+      formatChargeOffer(aChargeOffer({ fees: [aChargeFee({ kind: 'time', price: 3 })] })),
       /déclaré par l’opérateur\) \+ 0\.05 €\/min de charge$/,
     );
   });
@@ -174,6 +188,25 @@ describe('bornes de recharge', () => {
     assert.equal(output.match(/Voir appli/g)?.length, 1);
     assert.equal(output.match(/grille tarifaire/g)?.length, 1);
     assert.match(output, /données de l’aménageur du 2026-11-20/);
+  });
+
+  it('donne la fourchette d’un prix qui change selon l’heure', () => {
+    assert.equal(
+      formatChargeOffer(
+        aChargeOffer({ pricePerKwh: 0.22, pricePerKwhRange: { min: 0.22, max: 0.53 }, feesVaryByHour: true }),
+      ),
+      '4 × 150 kW (Combo CCS) : 0.22 €/kWh TTC (déclaré par l’opérateur), de 0.22 à 0.53 €/kWh selon l’heure ' +
+        '(frais variables selon l’heure)',
+    );
+  });
+
+  it('dit à quelle heure de Paris les prix ont été lus', () => {
+    const output = formatFuelStationSearch(
+      aFuelStationSearch({ chargingStations: [aChargingStation()], priceAt: '2026-12-07T13:05:00.000Z' }),
+      electricity,
+    );
+
+    assert.match(output, /Prix et frais à l’heure de la recherche : 2026-12-07 14:05 \(heure de Paris\)/);
   });
 
   it('rend les bornes, pas les stations-service, et cite la base IRVE', () => {
