@@ -88,6 +88,14 @@ def parse_charge_point(row: dict, imported_at: datetime, tariff: TariffSummary |
         "pricePerKwh": structured_price if structured_price is not None else text.price_per_kwh,
         "priceSource": price_source,
         "fees": [fee.to_document() for fee in tariff.fees] if tariff else [],
+        # Tarif qui change selon l'heure (cf. ocpi.py) : ses périodes et, pour
+        # chaque heure de la semaine à Paris, l'indice de la sienne — le
+        # backend y lit le prix de l'heure de la requête. Absent (None) : le
+        # prix et les frais ci-dessus valent à toute heure.
+        "tariffPeriods": [period.to_document() for period in tariff.periods] if tariff and tariff.hours else None,
+        "tariffHours": list(tariff.hours) if tariff and tariff.hours else None,
+        "pricePerKwhRange": _range(tariff),
+        "feesVaryByHour": bool(tariff and tariff.fees_vary_by_hour),
         # Le texte libre ne sert qu'à défaut du tarif structuré : affichés
         # ensemble, ils se contrediraient souvent (texte jamais mis à jour).
         "tariffText": None if price_source == PRICE_SOURCE_QUALICHARGE else text.text,
@@ -95,6 +103,14 @@ def parse_charge_point(row: dict, imported_at: datetime, tariff: TariffSummary |
         "updatedAt": _date(row.get("date_maj")),
         "importedAt": imported_at,
     }
+
+
+def _range(tariff: TariffSummary | None) -> dict | None:
+    price_range = tariff.price_range if tariff else None
+    if price_range is None:
+        return None
+    low, high = price_range
+    return {"min": low, "max": high}
 
 
 def _clean(value: str | None) -> str | None:

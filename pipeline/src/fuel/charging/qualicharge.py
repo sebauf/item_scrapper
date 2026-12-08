@@ -18,11 +18,14 @@ d'après la requête d'export de QualiCharge (`src/opendata/data7.yaml`) :
 - `id_pdc_itinerance` : liste JSON des points de charge concernés — le même
   identifiant que la base IRVE, d'où une jointure exacte.
 
-**Non vérifié sur le fichier réel** au moment de l'écriture (data.gouv.fr
-n'était pas joignable depuis l'environnement de développement) : la lecture
-suit le code source de l'export. D'où une lecture tolérante (une ligne
-illisible est ignorée, pas fatale) et une erreur explicite si les colonnes
-attendues manquent — l'import garde alors les prix QualiCharge déjà connus.
+L'URL data.gouv.fr redirige (302) vers
+`proxy.transport.data.gouv.fr/resource/qualicharge-irve-ocpi-tarifs` : un CSV
+non compressé d'environ 6 Mo. **Vérifié sur le fichier réel** le 08/12/2026
+(7 763 tarifs, 35 990 points avec un tarif en vigueur, dont 35 928 présents
+dans la base IRVE ; même résultat dans l'import de production). La lecture
+reste tolérante (une ligne illisible est ignorée, pas fatale), avec une
+erreur explicite si les colonnes attendues manquent — l'import garde alors
+les prix QualiCharge déjà connus.
 """
 import csv
 import gzip
