@@ -2,24 +2,41 @@ import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { authAs, closeApp, createTestApp, jsonOf } from 'src/testing/http';
 import { FuelStationReadModel, NearbyStations } from '../application/ports/fuel-station.read-model';
 import { SearchFuelStationsQuery } from '../application/queries/search-fuel-stations.query';
+import {
+  ChargingStationReadModel,
+  NearbyChargingStations,
+} from '../application/ports/charging-station.read-model';
 import { FavoriteStationRepository } from '../domain/favorite-station.repository';
 import { InMemoryFavoriteStationRepository } from '../testing/in-memory-favorite-station.repository';
-import { aFuelStation, EMPTY_NEARBY, FakeFuelStationReadModel } from '../testing/fakes';
+import {
+  aChargingStation,
+  aFuelStation,
+  EMPTY_CHARGING_STATIONS,
+  EMPTY_NEARBY,
+  FakeChargingStationReadModel,
+  FakeFuelStationReadModel,
+} from '../testing/fakes';
 import { FuelStationController } from './fuel.controller';
 import { FuelStationSearchResponse } from './dto/fuel-station.response';
 
 describe('Fuel — API', () => {
   let app: NestFastifyApplication;
   let readModel: FakeFuelStationReadModel;
+  let chargingStations: FakeChargingStationReadModel;
 
-  async function start(result: NearbyStations = EMPTY_NEARBY) {
+  async function start(
+    result: NearbyStations = EMPTY_NEARBY,
+    charging: NearbyChargingStations = EMPTY_CHARGING_STATIONS,
+  ) {
     readModel = new FakeFuelStationReadModel(result);
+    chargingStations = new FakeChargingStationReadModel(charging);
     app = await createTestApp({
       controllers: [FuelStationController],
       providers: [
         SearchFuelStationsQuery,
         { provide: FuelStationReadModel, useValue: readModel },
         { provide: FavoriteStationRepository, useValue: new InMemoryFavoriteStationRepository() },
+        { provide: ChargingStationReadModel, useValue: chargingStations },
       ],
     });
   }
@@ -84,4 +101,67 @@ describe('Fuel — API', () => {
     expect(response.statusCode).toBe(400);
     expect(readModel.calls).toHaveLength(0);
   });
+
+  it('GET /api/v1/fuel-stations?fuel=electricite renvoie les bornes et leurs offres', async () => {
+    await start(EMPTY_NEARBY, {
+      chargingStations: [aChargingStation()],
+      truncated: false,
+      brands: [{ brand: 'Tesla', stationCount: 1 }],
+      lastImportAt: new Date('2026-12-08T05:14:00.000Z'),
+    });
+
+    const response = await app.inject({
+      headers: authAs(),
+      method: 'GET',
+      url: '/api/v1/fuel-stations?lat=48.85&lng=2.78&fuel=electricite&minPowerKw=150&sort=price',
+    });
+
+    expect(response.statusCode).toBe(200);
+    const body = jsonOf<FuelStationSearchResponse>(response);
+    expect(body.stations).toEqual([]);
+    expect(body.chargingStations[0]).toEqual({
+      id: 'FRTSLP29532',
+      name: 'Bailly-Romainvilliers, France',
+      brand: 'Tesla',
+      operator: 'Tesla',
+      address: 'Avenue Johannes Gutenberg',
+      latitude: 48.83665,
+      longitude: 2.80001,
+      distanceKm: 2.5,
+      pointCount: 26,
+      maxPowerKw: 250,
+      minPricePerKwh: 0.39,
+      updatedAt: '2026-11-06T00:00:00.000Z',
+      offers: [
+        {
+          count: 24,
+          powerKw: 250,
+          connectors: ['ccs'],
+          free: false,
+          pricePerKwh: 0.52,
+          priceSource: 'qualicharge',
+          fees: [{ kind: 'parking', price: 30, afterMinutes: 5 }],
+          tariffText: null,
+          tariffUrl: null,
+        },
+        expect.objectContaining({ count: 2, powerKw: 22, priceSource: 'irve' }),
+      ],
+    });
+    expect(chargingStations.calls[0]).toMatchObject({ minPowerKw: 150, sort: 'price' });
+    expect(readModel.calls).toHaveLength(0);
+  });
+
+  it('refuse une puissance minimale pour un carburant liquide (400)', async () => {
+    await start();
+
+    const response = await app.inject({
+      headers: authAs(),
+      method: 'GET',
+      url: '/api/v1/fuel-stations?lat=48.85&lng=2.78&fuel=gazole&minPowerKw=50',
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(chargingStations.calls).toHaveLength(0);
+  });
 });
+

@@ -1,4 +1,6 @@
 import type {
+  ChargeOffer,
+  ChargingStation,
   FavoriteFuel,
   FavoriteStationDetails,
   FavoriteStationInfo,
@@ -63,6 +65,41 @@ export function aFuelStation(overrides: Partial<FuelStation> = {}): FuelStation 
     distanceKm: 1.234,
     fuels: [aFuelPrice()],
     isFavorite: false,
+    ...overrides,
+  };
+}
+
+/** Offre de recharge : 4 points CCS de 150 kW à 0,59 €/kWh déclarés sur QualiCharge. */
+export function aChargeOffer(overrides: Partial<ChargeOffer> = {}): ChargeOffer {
+  return {
+    count: 4,
+    powerKw: 150,
+    connectors: ['ccs'],
+    free: false,
+    pricePerKwh: 0.59,
+    priceSource: 'qualicharge',
+    fees: [],
+    tariffText: null,
+    tariffUrl: null,
+    ...overrides,
+  };
+}
+
+export function aChargingStation(overrides: Partial<ChargingStation> = {}): ChargingStation {
+  return {
+    id: 'FRIONE1234',
+    name: 'Ionity Aire de Lyon',
+    brand: 'Ionity',
+    operator: 'IONITY GmbH',
+    address: '1 rue de la Borne 69003 Lyon',
+    latitude: 45.76,
+    longitude: 4.85,
+    distanceKm: 2.5,
+    pointCount: 4,
+    maxPowerKw: 150,
+    minPricePerKwh: 0.59,
+    updatedAt: '2026-11-20T00:00:00.000Z',
+    offers: [aChargeOffer()],
     ...overrides,
   };
 }

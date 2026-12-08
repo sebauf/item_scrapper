@@ -1,5 +1,9 @@
 import type {
   BrandCount,
+  ChargeFee,
+  ChargeOffer,
+  ChargingStation,
+  ConnectorType,
   FavoriteFuel,
   FuelCode,
   FuelPrice,
@@ -32,6 +36,18 @@ export const FUEL_LABELS: Record<FuelCode, string> = {
   gplc: 'GPLc',
 };
 
+/**
+ * L'électricité est un choix du sélecteur de carburant, mais pas un
+ * `FuelCode` : elle a ses propres données (bornes IRVE, prix au kWh), et
+ * « Tous » ne la comprend pas — un prix au kWh ne se compare pas à un prix au
+ * litre.
+ */
+export const ELECTRICITY = 'electricite';
+export type EnergyChoice = FuelCode | typeof ELECTRICITY;
+
+/** Paliers du filtre de puissance (kW) : recharge accélérée, rapide, ultra-rapide. */
+export const POWER_OPTIONS = [22, 50, 150] as const;
+
 export const RADIUS_OPTIONS = [5, 10, 20, 30] as const;
 export const DEFAULT_RADIUS_KM = 10;
 export const DEFAULT_FUEL: FuelCode = 'gazole';
@@ -53,11 +69,13 @@ export interface FuelSearchParams {
   lat: number;
   lng: number;
   radiusKm: number;
-  /** null = tous les carburants. */
-  fuel: FuelCode | null;
+  /** null = tous les carburants (électricité exclue). */
+  fuel: EnergyChoice | null;
   sort: FuelSort;
   /** null = toutes les enseignes. */
   brand: string | null;
+  /** Puissance minimale des bornes, en kW ; null = toutes. Électricité seulement. */
+  minPowerKw: number | null;
   /** Faux tant que la position est celle par défaut, pas celle de l'utilisateur. */
   located: boolean;
 }
@@ -70,6 +88,11 @@ function isFuelCode(value: string): value is FuelCode {
   return (FUEL_CODES as readonly string[]).includes(value);
 }
 
+/** Enseigne par défaut d'un choix : TotalEnergies pour les carburants, toutes pour l'électricité. */
+export function defaultBrandFor(fuel: EnergyChoice | null): string | null {
+  return fuel === ELECTRICITY ? null : DEFAULT_BRAND;
+}
+
 /**
  * Lecture indulgente de l'URL : une valeur aberrante retombe sur le défaut
  * (cf. search-params.ts). Le backend, lui, refuserait — on ne lui transmet
@@ -77,7 +100,12 @@ function isFuelCode(value: string): value is FuelCode {
  *
  * `fuel=all` désigne « tous les carburants » : l'absence du paramètre vaut
  * Gazole, pour qu'une première visite affiche directement des prix sur la carte.
- * Même convention pour `brand=all` : l'absence vaut TotalEnergies.
+ * Même convention pour `brand=all` : l'absence vaut TotalEnergies — sauf pour
+ * l'électricité, dont les réseaux (Tesla, Ionity…) ne sont pas ceux des
+ * stations-service : l'absence y vaut « tous les réseaux ».
+ *
+ * `power` (22, 50 ou 150) n'a de sens que pour l'électricité ; ailleurs, il est
+ * ignoré, comme le backend le refuserait.
  *
  * Une enseigne inconnue n'est pas « aberrante » : la liste dépend de la zone,
  * on ne peut pas la valider ici. Elle est transmise telle quelle et donnera au
@@ -97,7 +125,12 @@ export function parseFuelSearchParams(
     : DEFAULT_RADIUS_KM;
 
   const fuelRaw = first(sp.fuel) ?? '';
-  const fuel = fuelRaw === 'all' ? null : isFuelCode(fuelRaw) ? fuelRaw : DEFAULT_FUEL;
+  const fuel: EnergyChoice | null =
+    fuelRaw === 'all'
+      ? null
+      : fuelRaw === ELECTRICITY || isFuelCode(fuelRaw)
+        ? fuelRaw
+        : DEFAULT_FUEL;
 
   // Sans carburant, aucun prix à comparer : le tri par prix n'existe pas.
   const sort: FuelSort = fuel !== null && first(sp.sort) !== 'distance' ? 'price' : 'distance';
@@ -107,8 +140,12 @@ export function parseFuelSearchParams(
     brandRaw === 'all'
       ? null
       : brandRaw === '' || brandRaw.length > MAX_BRAND_LENGTH
-        ? DEFAULT_BRAND
+        ? defaultBrandFor(fuel)
         : brandRaw;
+
+  const powerRaw = Number(first(sp.power));
+  const minPowerKw =
+    fuel === ELECTRICITY && (POWER_OPTIONS as readonly number[]).includes(powerRaw) ? powerRaw : null;
 
   return {
     lat: located ? lat : DEFAULT_CENTER.lat,
@@ -117,6 +154,7 @@ export function parseFuelSearchParams(
     fuel,
     sort,
     brand,
+    minPowerKw,
     located,
   };
 }
@@ -136,6 +174,9 @@ export function buildFuelApiQuery(params: FuelSearchParams): string {
   });
   if (params.fuel !== null) sp.set('fuel', params.fuel);
   if (params.brand !== null) sp.set('brand', params.brand);
+  if (params.fuel === ELECTRICITY && params.minPowerKw !== null) {
+    sp.set('minPowerKw', String(params.minPowerKw));
+  }
   return `?${sp.toString()}`;
 }
 
@@ -152,10 +193,31 @@ export function buildFuelPageHref(params: Partial<FuelSearchParams>): string {
   if (params.fuel === null) sp.set('fuel', 'all');
   else if (params.fuel !== undefined && params.fuel !== DEFAULT_FUEL) sp.set('fuel', params.fuel);
   if (params.fuel !== null && params.sort === 'distance') sp.set('sort', 'distance');
-  if (params.brand === null) sp.set('brand', 'all');
-  else if (params.brand !== undefined && params.brand !== DEFAULT_BRAND) sp.set('brand', params.brand);
+  const defaultBrand = defaultBrandFor(params.fuel ?? null);
+  if (params.brand !== undefined && params.brand !== defaultBrand) {
+    sp.set('brand', params.brand ?? 'all');
+  }
+  if (params.fuel === ELECTRICITY && params.minPowerKw != null) {
+    sp.set('power', String(params.minPowerKw));
+  }
   const qs = sp.toString();
   return qs ? `/fuel?${qs}` : '/fuel';
+}
+
+/**
+ * Lien d'un bouton de carburant. Passer des carburants à l'électricité (ou
+ * l'inverse) change d'univers : l'enseigne revient au défaut du nouveau choix
+ * — TotalEnergies n'a que quelques bornes, et un réseau de recharge ne vend
+ * pas de gazole — et le filtre de puissance tombe.
+ */
+export function buildFuelChoiceHref(params: FuelSearchParams, fuel: EnergyChoice | null): string {
+  const crossing = (params.fuel === ELECTRICITY) !== (fuel === ELECTRICITY);
+  return buildFuelPageHref({
+    ...params,
+    fuel,
+    brand: crossing ? defaultBrandFor(fuel) : params.brand,
+    minPowerKw: fuel === ELECTRICITY ? params.minPowerKw : null,
+  });
 }
 
 /** Prix à la pompe : trois décimales, comme sur les totems des stations. */
@@ -219,11 +281,14 @@ export function brandOptions(brands: BrandCount[], selected: string | null): Bra
  * épingle exacte vaut mieux qu'une recherche sur la seule ville.
  */
 export function googleMapsUrl(
-  station: Pick<FuelStation, 'brand' | 'name' | 'address' | 'postcode' | 'city' | 'latitude' | 'longitude'>,
+  station: Pick<FuelStation, 'brand' | 'name' | 'address' | 'latitude' | 'longitude'> &
+    Partial<Pick<FuelStation, 'postcode' | 'city'>>,
 ): string {
   const address = station.address.trim();
+  // Une borne IRVE n'a qu'une adresse d'un seul tenant, code postal compris.
+  const locality = `${station.postcode ?? ''} ${station.city ?? ''}`.trim();
   const query = address
-    ? [station.brand ?? station.name, address, `${station.postcode} ${station.city}`.trim()]
+    ? [station.brand ?? station.name, address, locality]
         .filter((part): part is string => Boolean(part))
         .join(', ')
     : `${station.latitude},${station.longitude}`;
@@ -249,17 +314,113 @@ export function priceTiers(
   stations: FuelStation[],
   code: FuelCode,
 ): (price: number) => PriceTier | null {
-  const prices = stations
-    .map((station) => fuelOf(station, code))
-    .filter((fuel): fuel is FuelPrice => fuel !== null && fuel.available && fuel.price !== null)
-    .map((fuel) => fuel.price as number)
-    .sort((a, b) => a - b);
+  return tiersOf(
+    stations
+      .map((station) => fuelOf(station, code))
+      .filter((fuel): fuel is FuelPrice => fuel !== null && fuel.available && fuel.price !== null)
+      .map((fuel) => fuel.price as number),
+  );
+}
 
+function tiersOf(unsorted: number[]): (price: number) => PriceTier | null {
+  const prices = [...unsorted].sort((a, b) => a - b);
   if (prices.length < 3) return () => null;
 
   const lowMax = prices[Math.floor((prices.length - 1) / 3)];
   const midMax = prices[Math.floor((2 * (prices.length - 1)) / 3)];
   return (price) => (price <= lowMax ? 'low' : price <= midMax ? 'mid' : 'high');
+}
+
+// --- Bornes de recharge (fuel=electricite) ------------------------------------
+
+export const CONNECTOR_LABELS: Record<ConnectorType, string> = {
+  type2: 'Type 2',
+  ccs: 'Combo CCS',
+  chademo: 'CHAdeMO',
+  ef: 'Prise domestique',
+  other: 'Autre prise',
+};
+
+const euros = new Intl.NumberFormat('fr-FR', {
+  style: 'currency',
+  currency: 'EUR',
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 3,
+});
+
+/** « 0,52 €/kWh » — deux décimales, trois quand le tarif en a (0,349 €). */
+export function formatKwhPrice(price: number): string {
+  return `${euros.format(price)}/kWh`;
+}
+
+/** « 22 kW », « 7,4 kW ». */
+export function formatPower(kw: number): string {
+  return `${new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 }).format(kw)} kW`;
+}
+
+/**
+ * Frais hors énergie, en plus du prix au kWh. Le backend les donne par heure ;
+ * les opérateurs les affichent à la minute (« 0,10 €/min après 45 min »), qui
+ * est l'unité dans laquelle on raisonne devant la borne.
+ */
+export function formatFee(fee: ChargeFee): string {
+  if (fee.kind === 'flat') return `+ ${euros.format(fee.price)} par recharge`;
+  const what = fee.kind === 'time' ? 'de charge' : 'd’occupation';
+  const after = fee.afterMinutes ? ` après ${fee.afterMinutes} min` : '';
+  return `+ ${euros.format(fee.price / 60)}/min ${what}${after}`;
+}
+
+function isFree(offer: Pick<ChargeOffer, 'free' | 'pricePerKwh'>): boolean {
+  return offer.pricePerKwh === 0 || (offer.free && offer.pricePerKwh === null);
+}
+
+/** Prix d'une offre, ou ce qu'on en sait. */
+export function offerPriceLabel(offer: ChargeOffer): string {
+  if (isFree(offer)) return 'Gratuit';
+  return offer.pricePerKwh === null ? 'Tarif non communiqué' : formatKwhPrice(offer.pricePerKwh);
+}
+
+/** « 12 × 22 kW · Type 2, Combo CCS » */
+export function offerSummary(offer: ChargeOffer): string {
+  const power = offer.powerKw === null ? 'puissance inconnue' : formatPower(offer.powerKw);
+  const connectors = offer.connectors.map((code) => CONNECTOR_LABELS[code]).join(', ');
+  return [`${offer.count} × ${power}`, connectors].filter(Boolean).join(' · ');
+}
+
+export const PRICE_SOURCE_LABELS: Record<NonNullable<ChargeOffer['priceSource']>, string> = {
+  qualicharge: 'Tarif déclaré par l’opérateur (QualiCharge)',
+  irve: 'Prix lu dans le tarif publié (base IRVE), à vérifier sur place',
+};
+
+/**
+ * Prix d'une station : celui de son offre la moins chère, précédé de « dès »
+ * quand ses offres n'ont pas toutes le même prix. null si aucun prix connu.
+ */
+export function stationPriceLabel(station: Pick<ChargingStation, 'minPricePerKwh' | 'offers'>): string | null {
+  const min = station.minPricePerKwh;
+  if (min === null) return station.offers.some(isFree) ? 'Gratuit' : null;
+  if (min === 0) return 'Gratuit';
+  const varies = station.offers.some((offer) => offer.pricePerKwh !== min);
+  return `${varies ? 'dès ' : ''}${formatKwhPrice(min)}`;
+}
+
+/** Tiers de prix entre les bornes affichées — même règle que `priceTiers`. */
+export function chargingPriceTiers(stations: ChargingStation[]): (price: number) => PriceTier | null {
+  return tiersOf(
+    stations.map((station) => station.minPricePerKwh).filter((price): price is number => price !== null),
+  );
+}
+
+/**
+ * Texte du repère d'une borne : son prix le plus bas s'il est connu, sinon sa
+ * puissance — c'est le second critère de choix, et il est presque toujours
+ * renseigné (99 % des points, base IRVE du 08/12/2026).
+ */
+export function chargingPinLabel(station: Pick<ChargingStation, 'minPricePerKwh' | 'maxPowerKw'>): string | null {
+  if (station.minPricePerKwh !== null) {
+    return station.minPricePerKwh === 0 ? 'gratuit' : euros.format(station.minPricePerKwh);
+  }
+  return station.maxPowerKw === null ? null : formatPower(station.maxPowerKw);
 }
 
 // --- Prévision de rupture (page « Mes stations ») --------------------------------

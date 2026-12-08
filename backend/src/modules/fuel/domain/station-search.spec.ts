@@ -1,5 +1,5 @@
 import { InvalidStationSearch } from './fuel.errors';
-import { DEFAULT_RADIUS_KM, MAX_RADIUS_KM, StationSearch } from './station-search';
+import { DEFAULT_RADIUS_KM, MAX_MIN_POWER_KW, MAX_RADIUS_KM, StationSearch } from './station-search';
 
 describe('StationSearch', () => {
   const lyon = { lat: '45.7578', lng: '4.8320' };
@@ -14,7 +14,9 @@ describe('StationSearch', () => {
       fuel: null,
       sort: 'distance',
       brand: null,
+      minPowerKw: null,
     });
+    expect(search.isElectricity).toBe(false);
     expect(search.radiusMeters).toBe(DEFAULT_RADIUS_KM * 1000);
   });
 
@@ -47,6 +49,9 @@ describe('StationSearch', () => {
     [{ ...lyon, fuel: 'kerosene' }, '« fuel »'],
     [{ ...lyon, sort: 'name' }, '« sort »'],
     [{ ...lyon, brand: 'x'.repeat(61) }, '« brand »'],
+    [{ ...lyon, fuel: 'electricite', minPowerKw: '0' }, '« minPowerKw »'],
+    [{ ...lyon, fuel: 'electricite', minPowerKw: 'rapide' }, '« minPowerKw »'],
+    [{ ...lyon, fuel: 'electricite', minPowerKw: String(MAX_MIN_POWER_KW + 1) }, '« minPowerKw »'],
   ])('refuse %j', (raw, message) => {
     expect(() => StationSearch.create(raw)).toThrow(InvalidStationSearch);
     expect(() => StationSearch.create(raw)).toThrow(message);
@@ -57,4 +62,20 @@ describe('StationSearch', () => {
       'Le tri « price » exige un carburant',
     );
   });
+
+  it('accepte l’électricité, sa puissance minimale et le tri par prix au kWh', () => {
+    const search = StationSearch.create({ ...lyon, fuel: 'electricite', minPowerKw: '50', sort: 'price' });
+
+    expect(search).toMatchObject({ fuel: 'electricite', minPowerKw: 50, sort: 'price' });
+    expect(search.isElectricity).toBe(true);
+  });
+
+  it.each([undefined, 'gazole'])(
+    'refuse une puissance minimale hors électricité (fuel=%s) : une pompe n’a pas de kW',
+    (fuel) => {
+      expect(() => StationSearch.create({ ...lyon, fuel, minPowerKw: '50' })).toThrow(
+        '« minPowerKw » exige « fuel=electricite »',
+      );
+    },
+  );
 });

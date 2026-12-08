@@ -1,4 +1,4 @@
-import { FUEL_TYPES, FuelType, isFuelType } from './fuel-type';
+import { ELECTRICITY, ENERGY_TYPES, EnergyType, isEnergyType } from './fuel-type';
 import { InvalidStationSearch } from './fuel.errors';
 
 export const STATION_SORT_OPTIONS = ['distance', 'price'] as const;
@@ -14,6 +14,11 @@ export const MAX_RADIUS_KM = 30;
 export const MAX_STATIONS = 200;
 /** Le plus long libellé unifié (« Intermarché Contact »…) en est loin. */
 export const MAX_BRAND_LENGTH = 60;
+/**
+ * Plafond de `minPowerKw` : les bornes les plus puissantes de la base IRVE
+ * (poids lourds) annoncent 1 200 kW. Au-delà, c'est une valeur aberrante.
+ */
+export const MAX_MIN_POWER_KW = 1000;
 
 export interface RawStationSearch {
   lat?: string;
@@ -22,6 +27,7 @@ export interface RawStationSearch {
   fuel?: string;
   sort?: string;
   brand?: string;
+  minPowerKw?: string;
 }
 
 /**
@@ -33,6 +39,10 @@ export interface RawStationSearch {
  * Le tri par prix n'a de sens que pour un carburant donné — sans `fuel`, quel
  * prix comparerait-on ? La combinaison est donc refusée plutôt qu'interprétée.
  *
+ * `fuel=electricite` cherche des **points de charge** (une autre collection)
+ * plutôt que des stations-service ; `minPowerKw` (puissance minimale, en kW)
+ * n'a de sens que là, et est refusé ailleurs — comme `sort=price` sans `fuel`.
+ *
  * `brand` est comparée **à l'identique** au libellé unifié écrit par l'import
  * (`pipeline/src/fuel/brands.py` ramène déjà « Total Access », « Total »… à
  * « TotalEnergies ») : le frontend propose les enseignes que l'API lui renvoie,
@@ -43,9 +53,10 @@ export class StationSearch {
     readonly latitude: number,
     readonly longitude: number,
     readonly radiusKm: number,
-    readonly fuel: FuelType | null,
+    readonly fuel: EnergyType | null,
     readonly sort: StationSort,
     readonly brand: string | null,
+    readonly minPowerKw: number | null,
   ) {}
 
   static create(raw: RawStationSearch): StationSearch {
@@ -55,12 +66,21 @@ export class StationSearch {
     const fuel = StationSearch.parseFuel(raw.fuel);
     const sort = StationSearch.parseSort(raw.sort);
     const brand = StationSearch.parseBrand(raw.brand);
+    const minPowerKw = StationSearch.parseMinPower(raw.minPowerKw);
 
     if (sort === 'price' && fuel === null) {
       throw new InvalidStationSearch('Le tri « price » exige un carburant (« fuel »).');
     }
+    if (minPowerKw !== null && fuel !== ELECTRICITY) {
+      throw new InvalidStationSearch(`« minPowerKw » exige « fuel=${ELECTRICITY} ».`);
+    }
 
-    return new StationSearch(latitude, longitude, radiusKm, fuel, sort, brand);
+    return new StationSearch(latitude, longitude, radiusKm, fuel, sort, brand, minPowerKw);
+  }
+
+  /** Vrai si la recherche porte sur les bornes de recharge. */
+  get isElectricity(): boolean {
+    return this.fuel === ELECTRICITY;
   }
 
   get radiusMeters(): number {
@@ -87,12 +107,23 @@ export class StationSearch {
     return value;
   }
 
-  private static parseFuel(raw: string | undefined): FuelType | null {
+  private static parseFuel(raw: string | undefined): EnergyType | null {
     if (raw === undefined || raw === '') return null;
-    if (!isFuelType(raw)) {
-      throw new InvalidStationSearch(`« fuel » attend l'un de : ${FUEL_TYPES.join(', ')}.`);
+    if (!isEnergyType(raw)) {
+      throw new InvalidStationSearch(`« fuel » attend l'un de : ${ENERGY_TYPES.join(', ')}.`);
     }
     return raw;
+  }
+
+  private static parseMinPower(raw: string | undefined): number | null {
+    if (raw === undefined || raw === '') return null;
+    const value = Number(raw);
+    if (!Number.isFinite(value) || value <= 0 || value > MAX_MIN_POWER_KW) {
+      throw new InvalidStationSearch(
+        `« minPowerKw » attend un nombre entre 0 et ${MAX_MIN_POWER_KW}.`,
+      );
+    }
+    return value;
   }
 
   private static parseBrand(raw: string | undefined): string | null {

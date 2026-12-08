@@ -12,3 +12,20 @@ export type FuelType = (typeof FUEL_TYPES)[number];
 export function isFuelType(value: string): value is FuelType {
   return (FUEL_TYPES as readonly string[]).includes(value);
 }
+
+/**
+ * L'électricité, cherchable sur la carte comme un carburant, mais **hors** de
+ * `FUEL_TYPES` : ce vocabulaire sert aussi aux carburants surveillés du profil,
+ * aux favoris et aux prévisions de rupture, qui n'ont pas de sens pour une
+ * borne. Ses points de charge viennent d'une autre collection
+ * (`charging_stations`, écrite par pipeline/src/fuel/charging/).
+ */
+export const ELECTRICITY = 'electricite' as const;
+
+/** Ce qu'une recherche sur la carte peut demander : un carburant ou l'électricité. */
+export const ENERGY_TYPES = [...FUEL_TYPES, ELECTRICITY] as const;
+export type EnergyType = (typeof ENERGY_TYPES)[number];
+
+export function isEnergyType(value: string): value is EnergyType {
+  return (ENERGY_TYPES as readonly string[]).includes(value);
+}

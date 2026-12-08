@@ -18,6 +18,11 @@ vont ensemble. `grill-me` porte `disable-model-invocation: true` (seul un
 humain le lance, par `/grill-me`) ; c'est donc `grilling` que le hook
 `.claude/hooks/first-prompt-grilling.py` fait appeler au modèle.
 
+Le **mode d'interrogation** est une règle du dépôt, pas du skill : chaque série
+de questions passe par l'outil `AskUserQuestion` (cf. `CLAUDE.md`, section
+Skills, et l'instruction du hook). Elle vit hors de `grilling/SKILL.md` pour
+que celui-ci reste une copie conforme, remplaçable par simple recopie.
+
 Les deux skills DDD sont génériques : quand ils contredisent une convention
 assumée du dépôt (`CLAUDE.md`, skill `clean-code`), la convention du dépôt
 l'emporte — par exemple, le côté lecture du backend lit Mongo directement,

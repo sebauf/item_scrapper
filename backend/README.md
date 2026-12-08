@@ -42,7 +42,7 @@ src/
     │   ├── infrastructure/    implémentations MongoDB des ports
     │   ├── interface/         controller + DTO d'entrée/sortie
     │   └── testing/           doubles de test (exclus du build)
-    ├── fuel/          contexte « carburants » — lit fuel_stations, écrit favorite_stations
+    ├── fuel/          contexte « carburants » — lit fuel_stations et charging_stations, écrit favorite_stations
     ├── profile/       profil utilisateur — numéro (E.164) et carburants des alertes, écrit user_profiles
     └── catalog/       contexte « produits et prix » — lecture seule
         ├── domain/            ProductQuery (objet-valeur),
@@ -116,7 +116,7 @@ celles marquées *(perso)* portent sur les données de l'utilisateur du jeton.
 | `DELETE` | `/api/v1/keywords/{keyword}` | 204 (idempotent, ne retire que son abonnement) · 404 suivi par personne |
 | `GET` | `/api/v1/keywords/{keyword}/products` | 200 · 400 filtre invalide |
 | `GET` | `/api/v1/products/{id}` | 200 · 400 id mal formé · 404 inconnu |
-| `GET` | `/api/v1/fuel-stations` | 200 — stations autour d'un point · 400 position/rayon/carburant/tri invalide |
+| `GET` | `/api/v1/fuel-stations` | 200 — stations (ou bornes de recharge avec `fuel=electricite`) autour d'un point · 400 position/rayon/carburant/tri/puissance invalide |
 | `GET` | `/api/v1/product-urls` | 200 — *(perso)* URLs suivies à l'unité |
 | `POST` | `/api/v1/product-urls` | 201 · 400 URL invalide · 409 déjà suivie par cet utilisateur · 409 `PRODUCT_URL_QUOTA_EXCEEDED` |
 | `DELETE` | `/api/v1/product-urls/{id}` | 204 · 400 id mal formé · 404 suivie par personne |
@@ -146,6 +146,17 @@ d'après OpenStreetMap, `null` si la station n'y est pas rapprochée) et
 plus de 72 h (`fuel/domain/freshness-policy.ts`). Un prix ancien est **signalé,
 pas masqué** — l'inverse de la règle ci-dessous, et volontairement : ici c'est la
 station qui déclare, un prix inchangé depuis quatre jours peut être exact.
+
+**Électricité** : `fuel=electricite` lit `charging_stations` (base IRVE, un
+document par point de charge) et remplit `chargingStations` au lieu de
+`stations` (vide). Les points d'une station identiques en puissance, prises et
+tarif sont regroupés en `offers` (`count`), et le plafond de 200 compte des
+**stations** (un parking parisien a jusqu'à 505 points). `minPowerKw` (> 0,
+≤ 1000, électricité seulement, sinon 400) garde les points assez puissants — une
+puissance inconnue ne passe pas le filtre. `sort=price` trie sur
+`minPricePerKwh` (offre la moins chère), stations sans prix en dernier, puis
+par distance. `brands[]` compte des stations par réseau, puissance appliquée.
+« Tous » (`fuel` absent) ne comprend pas l'électricité.
 
 ### Fraîcheur : seul le dernier passage du scrapper est affiché
 
@@ -196,6 +207,7 @@ La base est partagée entre les services ; l'écriture ne l'est pas.
 | `items_raw` | scrapper | oui |
 | `price_history`, `deal_scores` | pipeline | oui |
 | `fuel_stations` | pipeline (import du flux carburants) | oui |
+| `charging_stations` | pipeline (import quotidien de la base IRVE + tarifs QualiCharge) | oui |
 | `favorite_stations` | **backend** (étoile de la carte carburants) — `{ userId, stationId }`, relue (stations de chaque utilisateur) par l'alerte de réapprovisionnement du pipeline | oui |
 | `user_profiles` | **backend** (page Profil) — `{ _id: userId, phone, alertFuels }` ; relue par l'alerte de réapprovisionnement (destinataire + carburants) | oui |
 

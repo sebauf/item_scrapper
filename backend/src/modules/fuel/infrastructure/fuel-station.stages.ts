@@ -67,7 +67,7 @@ function fuelQuery(search: StationSearch): Document {
   return search.fuel === null ? {} : { 'fuels.code': search.fuel };
 }
 
-function geoNear(search: StationSearch, query: Document): Document {
+export function geoNear(search: StationSearch, query: Document): Document {
   return {
     $geoNear: {
       near: { type: 'Point', coordinates: [search.longitude, search.latitude] },

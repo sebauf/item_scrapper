@@ -1,4 +1,8 @@
 import type {
+  ChargeFee,
+  ChargeOffer,
+  ChargingStation,
+  EnergyCode,
   FavoriteFuel,
   FavoriteStationDetails,
   FavoriteStationDetailsList,
@@ -97,13 +101,22 @@ export function formatFuelStation(station: FuelStation, fuel: FuelCode | undefin
 
 export interface FuelSearchDisplay {
   radiusKm: number;
-  fuel: FuelCode | undefined;
+  fuel: EnergyCode | undefined;
+  minPowerKw?: number;
   limit: number;
 }
 
 export function formatFuelStationSearch(
   result: FuelStationSearchResult,
   display: FuelSearchDisplay,
+): string {
+  if (display.fuel === 'electricite') return formatChargingStationSearch(result, display);
+  return formatLiquidFuelSearch(result, { ...display, fuel: display.fuel });
+}
+
+function formatLiquidFuelSearch(
+  result: FuelStationSearchResult,
+  display: FuelSearchDisplay & { fuel: FuelCode | undefined },
 ): string {
   const shown = result.stations.slice(0, display.limit);
   const total = result.truncated ? `plus de ${result.stations.length}` : String(result.stations.length);
@@ -127,6 +140,100 @@ export function formatFuelStationSearch(
     return [...header, '', 'Aucune station ne correspond. Élargir le rayon ou retirer un filtre.'].join('\n');
   }
   return [...header, '', ...shown.map((station) => formatFuelStation(station, display.fuel))].join('\n');
+}
+
+// --- Bornes de recharge (fuel=electricite) ------------------------------------
+
+const CONNECTOR_LABELS: Record<ChargeOffer['connectors'][number], string> = {
+  type2: 'Type 2',
+  ccs: 'Combo CCS',
+  chademo: 'CHAdeMO',
+  ef: 'prise domestique',
+  other: 'autre prise',
+};
+
+/** 0.59, 0.349 : au plus trois décimales, sans zéros inutiles. */
+function amount(value: number): string {
+  return String(Number(value.toFixed(3)));
+}
+
+/** Le backend donne les frais horaires par heure ; les opérateurs les affichent à la minute. */
+export function formatChargeFee(fee: ChargeFee): string {
+  if (fee.kind === 'flat') return `+ ${amount(fee.price)} € par recharge`;
+  const what = fee.kind === 'time' ? 'de charge' : 'd’occupation';
+  const after = fee.afterMinutes ? ` après ${fee.afterMinutes} min` : '';
+  return `+ ${amount(fee.price / 60)} €/min ${what}${after}`;
+}
+
+/**
+ * « 4 × 150 kW (Combo CCS) : 0.59 €/kWh TTC (déclaré) + 0.1 €/min d’occupation
+ * après 45 min ». La provenance du prix est dite : un prix lu dans le texte
+ * libre de l'aménageur est « à vérifier ».
+ */
+export function formatChargeOffer(offer: ChargeOffer): string {
+  const power = offer.powerKw === null ? 'puissance inconnue' : `${amount(offer.powerKw)} kW`;
+  const connectors = offer.connectors.map((code) => CONNECTOR_LABELS[code]).join(', ');
+  const head = `${offer.count} × ${power}${connectors ? ` (${connectors})` : ''}`;
+
+  let price: string;
+  if (offer.pricePerKwh === 0 || (offer.free && offer.pricePerKwh === null)) price = 'gratuit';
+  else if (offer.pricePerKwh === null) price = 'tarif non communiqué';
+  else {
+    const source = offer.priceSource === 'qualicharge' ? 'déclaré par l’opérateur' : 'lu dans le tarif publié, à vérifier';
+    price = `${amount(offer.pricePerKwh)} €/kWh TTC (${source})`;
+  }
+  return [`${head} : ${price}`, ...offer.fees.map(formatChargeFee)].join(' ');
+}
+
+/**
+ * Pas d'identifiant : aucun outil ne prend une borne en argument (les favoris
+ * et leurs alertes ne concernent que les carburants), et l'afficher inviterait
+ * l'agent à tenter add_favorite_station.
+ */
+export function formatChargingStation(station: ChargingStation): string {
+  const label = station.brand ?? station.name ?? 'Réseau inconnu';
+  const power = station.maxPowerKw === null ? '' : `, jusqu’à ${amount(station.maxPowerKw)} kW`;
+  const texts = [...new Set(station.offers.map((o) => o.tariffText).filter((t): t is string => t !== null))];
+  const urls = [...new Set(station.offers.map((o) => o.tariffUrl).filter((u): u is string => u !== null))];
+  return [
+    `- ${label} — ${station.address || 'adresse inconnue'} — ${station.distanceKm.toFixed(1)} km — ` +
+      `${station.pointCount} point(s)${power}`,
+    ...station.offers.map((offer) => `  ${formatChargeOffer(offer)}`),
+    ...texts.map((text) => `  tarif publié : « ${text} »`),
+    ...urls.map((url) => `  grille tarifaire : ${url}`),
+    `  opérateur : ${station.operator ?? 'inconnu'} — données de l’aménageur du ${formatParisDay(station.updatedAt)}`,
+  ].join('\n');
+}
+
+function formatChargingStationSearch(result: FuelStationSearchResult, display: FuelSearchDisplay): string {
+  const stations = result.chargingStations;
+  const shown = stations.slice(0, display.limit);
+  const total = result.truncated ? `plus de ${stations.length}` : String(stations.length);
+  const power = display.minPowerKw === undefined ? '' : ` avec des bornes d’au moins ${display.minPowerKw} kW`;
+
+  const header = [
+    `${total} station(s) de recharge dans un rayon de ${display.radiusKm} km${power}` +
+      (shown.length < stations.length ? `, les ${shown.length} premières affichées.` : '.'),
+    `Dernier import de la base IRVE : ${formatParisDateTime(result.lastImportAt)} (heure de Paris). ` +
+      'Prix de l’énergie TTC au kWh, hors abonnement ; les frais de temps ou de stationnement sont ' +
+      'donnés à part. Points identiques regroupés (« 4 × 150 kW »).',
+  ];
+  if (result.brands.length > 0) {
+    header.push(
+      'Réseaux dans la zone : ' +
+        result.brands.map((b) => `${b.brand} (${b.stationCount})`).join(', ') +
+        ' — source base IRVE, data.gouv.fr (Licence Ouverte).',
+    );
+  }
+
+  if (shown.length === 0) {
+    return [
+      ...header,
+      '',
+      'Aucune borne ne correspond. Élargir le rayon, baisser minPowerKw ou retirer le filtre de réseau.',
+    ].join('\n');
+  }
+  return [...header, '', ...shown.map(formatChargingStation)].join('\n');
 }
 
 /**

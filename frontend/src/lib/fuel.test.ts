@@ -1,22 +1,31 @@
 import { describe, expect, it } from 'vitest';
-import { aFavoriteFuel, aFuelPrice, aFuelStation } from '@/testing/fixtures';
+import { aChargeOffer, aChargingStation, aFavoriteFuel, aFuelPrice, aFuelStation } from '@/testing/fixtures';
 import {
   brandOptions,
   buildFuelApiQuery,
+  buildFuelChoiceHref,
   buildFuelPageHref,
+  chargingPinLabel,
+  chargingPriceTiers,
   DEFAULT_CENTER,
   formatDeadline,
   formatDistance,
+  formatFee,
+  formatKwhPrice,
   formatLiterPrice,
+  formatPower,
   formatRisk,
   googleMapsUrl,
   latestComputedAt,
+  offerPriceLabel,
+  offerSummary,
   outlookSentence,
   restockSentence,
   parseFuelSearchParams,
   priceTiers,
   sortFuels,
   stationLabel,
+  stationPriceLabel,
   worstRiskLevel,
 } from './fuel';
 
@@ -29,6 +38,7 @@ describe('parseFuelSearchParams', () => {
       fuel: 'gazole',
       sort: 'price',
       brand: 'TotalEnergies',
+      minPowerKw: null,
       located: false,
     });
   });
@@ -43,6 +53,7 @@ describe('parseFuelSearchParams', () => {
       fuel: 'e85',
       sort: 'distance',
       brand: 'TotalEnergies',
+      minPowerKw: null,
       located: true,
     });
   });
@@ -164,6 +175,10 @@ describe('googleMapsUrl', () => {
     expect(queryOf(googleMapsUrl(aFuelStation({ brand: null, name: null })))).toBe(
       '12 avenue Félix Faure, 69003 Lyon',
     );
+  });
+
+  it('prend l’adresse d’une borne d’un seul tenant, sans code postal ni ville à part', () => {
+    expect(queryOf(googleMapsUrl(aChargingStation()))).toBe('Ionity, 1 rue de la Borne 69003 Lyon');
   });
 
   it('se rabat sur les coordonnées sans adresse', () => {
@@ -291,5 +306,105 @@ describe('prévision de rupture', () => {
   it('range les carburants du plus vendu au plus rare', () => {
     const sorted = sortFuels([aFavoriteFuel({ code: 'e85' }), aFavoriteFuel({ code: 'gazole' }), aFavoriteFuel({ code: 'e10' })]);
     expect(sorted.map((f) => f.code)).toEqual(['gazole', 'e10', 'e85']);
+  });
+});
+
+describe('électricité dans l’URL', () => {
+  const electricity = (sp: Record<string, string> = {}) => parseFuelSearchParams({ fuel: 'electricite', ...sp });
+
+  it('est un choix à part entière, tous réseaux par défaut', () => {
+    expect(electricity()).toMatchObject({ fuel: 'electricite', brand: null, minPowerKw: null, sort: 'price' });
+    expect(electricity({ brand: 'Tesla' }).brand).toBe('Tesla');
+    expect(electricity({ brand: 'all' }).brand).toBeNull();
+  });
+
+  it('lit la puissance minimale par paliers, seulement pour l’électricité', () => {
+    expect(electricity({ power: '50' }).minPowerKw).toBe(50);
+    expect(electricity({ power: '49' }).minPowerKw).toBeNull();
+    expect(parseFuelSearchParams({ fuel: 'gazole', power: '50' }).minPowerKw).toBeNull();
+  });
+
+  it('transmet la puissance à l’API sous son nom, et jamais pour un carburant', () => {
+    expect(buildFuelApiQuery(electricity({ power: '150' }))).toBe(
+      `?lat=48.8566&lng=2.3522&radiusKm=10&sort=price&fuel=electricite&minPowerKw=150`,
+    );
+    expect(buildFuelApiQuery({ ...parseFuelSearchParams({}), minPowerKw: 50 })).not.toContain('minPowerKw');
+  });
+
+  it('fait l’aller-retour dans l’URL de la page, défaut de réseau omis', () => {
+    const params = electricity({ power: '22', sort: 'distance' });
+    const href = buildFuelPageHref(params);
+
+    expect(href).toBe('/fuel?fuel=electricite&sort=distance&power=22');
+    expect(parseFuelSearchParams(Object.fromEntries(new URL(href, 'http://x').searchParams))).toEqual(params);
+    expect(buildFuelPageHref({ ...params, brand: 'Ionity' })).toContain('brand=Ionity');
+  });
+
+  it('changer d’univers remet l’enseigne au défaut et fait tomber la puissance', () => {
+    const gazole = parseFuelSearchParams({ brand: 'Esso' });
+    expect(buildFuelChoiceHref(gazole, 'electricite')).toBe('/fuel?fuel=electricite');
+    expect(buildFuelChoiceHref(gazole, 'e10')).toBe('/fuel?fuel=e10&brand=Esso');
+
+    const charging = electricity({ brand: 'Tesla', power: '150' });
+    expect(buildFuelChoiceHref(charging, 'gazole')).toBe('/fuel');
+    expect(buildFuelChoiceHref(charging, null)).toBe('/fuel?fuel=all');
+    expect(buildFuelChoiceHref(charging, 'electricite')).toBe('/fuel?fuel=electricite&brand=Tesla&power=150');
+  });
+});
+
+describe('bornes de recharge', () => {
+  const plain = (s: string) => s.replace(/\s/g, ' ');
+
+  it('formate prix au kWh et puissance', () => {
+    expect(plain(formatKwhPrice(0.59))).toBe('0,59 €/kWh');
+    expect(plain(formatKwhPrice(0.349))).toBe('0,349 €/kWh');
+    expect(formatPower(22)).toBe('22 kW');
+    expect(formatPower(7.4)).toBe('7,4 kW');
+  });
+
+  it('donne les frais horaires à la minute, comme les opérateurs', () => {
+    expect(plain(formatFee({ kind: 'parking', price: 6, afterMinutes: 45 }))).toBe(
+      '+ 0,10 €/min d’occupation après 45 min',
+    );
+    expect(plain(formatFee({ kind: 'time', price: 1.5, afterMinutes: null }))).toBe('+ 0,025 €/min de charge');
+    expect(plain(formatFee({ kind: 'flat', price: 1, afterMinutes: null }))).toBe('+ 1,00 € par recharge');
+  });
+
+  it('dit gratuit, prix ou « non communiqué »', () => {
+    expect(plain(offerPriceLabel(aChargeOffer()))).toBe('0,59 €/kWh');
+    expect(offerPriceLabel(aChargeOffer({ pricePerKwh: 0, free: true }))).toBe('Gratuit');
+    expect(offerPriceLabel(aChargeOffer({ pricePerKwh: null, free: true }))).toBe('Gratuit');
+    expect(offerPriceLabel(aChargeOffer({ pricePerKwh: null, priceSource: null }))).toBe('Tarif non communiqué');
+  });
+
+  it('résume une offre : nombre, puissance, prises', () => {
+    expect(offerSummary(aChargeOffer({ count: 12, powerKw: 22, connectors: ['type2', 'ef'] }))).toBe(
+      '12 × 22 kW · Type 2, Prise domestique',
+    );
+    expect(offerSummary(aChargeOffer({ count: 1, powerKw: null, connectors: [] }))).toBe('1 × puissance inconnue');
+  });
+
+  it('prix d’une station : « dès » seulement si ses offres diffèrent', () => {
+    expect(plain(stationPriceLabel(aChargingStation()) ?? '')).toBe('0,59 €/kWh');
+    const mixed = aChargingStation({
+      minPricePerKwh: 0.39,
+      offers: [aChargeOffer(), aChargeOffer({ powerKw: 22, pricePerKwh: 0.39 })],
+    });
+    expect(plain(stationPriceLabel(mixed) ?? '')).toBe('dès 0,39 €/kWh');
+    expect(stationPriceLabel(aChargingStation({ minPricePerKwh: null, offers: [aChargeOffer({ pricePerKwh: null })] }))).toBeNull();
+  });
+
+  it('repère : prix le plus bas, sinon puissance', () => {
+    expect(plain(chargingPinLabel(aChargingStation()) ?? '')).toBe('0,59 €');
+    expect(chargingPinLabel(aChargingStation({ minPricePerKwh: null, maxPowerKw: 50 }))).toBe('50 kW');
+    expect(chargingPinLabel(aChargingStation({ minPricePerKwh: null, maxPowerKw: null }))).toBeNull();
+  });
+
+  it('classe en tiers parmi les stations dont le prix est connu', () => {
+    const at = (minPricePerKwh: number | null) => aChargingStation({ minPricePerKwh });
+    const tierOf = chargingPriceTiers([at(0.3), at(0.5), at(0.7), at(null)]);
+
+    expect([tierOf(0.3), tierOf(0.5), tierOf(0.7)]).toEqual(['low', 'mid', 'high']);
+    expect(chargingPriceTiers([at(0.3), at(null), at(null)])(0.3)).toBeNull();
   });
 });

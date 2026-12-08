@@ -33,7 +33,7 @@ MIN_OSM_ENTRIES = 1000
 REQUEST_TIMEOUT_SECONDS = 60
 
 
-def _key(value: str) -> str:
+def brand_key(value: str) -> str:
     """Clé de comparaison : sans accents, ponctuation ni espaces, en minuscules.
 
     « E. Leclerc », « E.Leclerc » et « e leclerc » donnent tous `eleclerc`.
@@ -67,7 +67,7 @@ _ALIASES_BY_LABEL = {
 }
 
 BRAND_ALIASES: dict[str, str] = {
-    _key(alias): label for label, aliases in _ALIASES_BY_LABEL.items() for alias in aliases
+    brand_key(alias): label for label, aliases in _ALIASES_BY_LABEL.items() for alias in aliases
 }
 
 
@@ -78,7 +78,7 @@ def normalize_brand(raw: str | None) -> str | None:
     cleaned = " ".join(raw.split())
     if not cleaned:
         return None
-    return BRAND_ALIASES.get(_key(cleaned), cleaned)
+    return BRAND_ALIASES.get(brand_key(cleaned), cleaned)
 
 
 def parse_osm_csv(text: str) -> dict[str, dict]:
@@ -100,7 +100,7 @@ def parse_osm_csv(text: str) -> dict[str, dict]:
         name = " ".join((row.get("name") or "").split()) or None
         brand = normalize_brand(row.get("brand"))
         if brand is None and name is not None:
-            brand = BRAND_ALIASES.get(_key(name))
+            brand = BRAND_ALIASES.get(brand_key(name))
         if brand is None and name is None:
             continue
 

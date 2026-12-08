@@ -7,14 +7,19 @@ import type { FuelStationSearchResult } from '@/lib/api';
 import { timeAgo } from '@/lib/format';
 import {
   brandOptions,
+  buildFuelChoiceHref,
   buildFuelPageHref,
+  chargingPriceTiers,
   DEFAULT_CENTER,
+  ELECTRICITY,
   FUEL_CODES,
   FUEL_LABELS,
+  POWER_OPTIONS,
   priceTiers,
   RADIUS_OPTIONS,
   type FuelSearchParams,
 } from '@/lib/fuel';
+import { ChargingStationList } from './ChargingStationList';
 import { FuelStationList } from './FuelStationList';
 
 // Leaflet lit `window` à l'import : la carte n'est jamais rendue côté serveur.
@@ -50,10 +55,20 @@ export function FuelExplorer({ params, result }: FuelExplorerProps) {
   const [mapCenter, setMapCenter] = useState({ lat: params.lat, lng: params.lng });
   const [geoStatus, setGeoStatus] = useState<GeoStatus>('idle');
 
+  const electricity = params.fuel === ELECTRICITY;
+  // Carburant liquide choisi, null pour « Tous » comme pour l'électricité.
+  const fuel = params.fuel === ELECTRICITY ? null : params.fuel;
+
   const tierOf = useMemo(
-    () => (params.fuel ? priceTiers(result.stations, params.fuel) : () => null),
-    [result.stations, params.fuel],
+    () =>
+      electricity
+        ? chargingPriceTiers(result.chargingStations)
+        : fuel
+          ? priceTiers(result.stations, fuel)
+          : () => null,
+    [electricity, fuel, result.stations, result.chargingStations],
   );
+  const shown = electricity ? result.chargingStations.length : result.stations.length;
 
   // Le bouton n'apparaît qu'une fois la carte sortie d'un quart du rayon :
   // en deçà, la recherche renverrait presque les mêmes stations.
@@ -93,12 +108,16 @@ export function FuelExplorer({ params, result }: FuelExplorerProps) {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
         {FUEL_CODES.map((code) => (
-          <Link key={code} href={buildFuelPageHref({ ...params, fuel: code })} className={chip(params.fuel === code)}>
+          <Link key={code} href={buildFuelChoiceHref(params, code)} className={chip(params.fuel === code)}>
             {FUEL_LABELS[code]}
           </Link>
         ))}
-        <Link href={buildFuelPageHref({ ...params, fuel: null })} className={chip(params.fuel === null)}>
+        <Link href={buildFuelChoiceHref(params, null)} className={chip(params.fuel === null)}>
           Tous
+        </Link>
+        {/* Après « Tous », qui ne la comprend pas : un prix au kWh ne se compare pas à un prix au litre. */}
+        <Link href={buildFuelChoiceHref(params, ELECTRICITY)} className={chip(electricity)}>
+          ⚡ Électricité
         </Link>
       </div>
 
@@ -128,14 +147,17 @@ export function FuelExplorer({ params, result }: FuelExplorerProps) {
         </label>
 
         <label className="inline-flex items-center gap-1.5 text-muted">
-          Enseigne
+          {electricity ? 'Réseau' : 'Enseigne'}
           {/* Valeur « all » plutôt que "" : c'est déjà le mot de l'URL pour « toutes ». */}
           <select
             value={params.brand ?? 'all'}
             onChange={(event) => go({ brand: event.target.value === 'all' ? null : event.target.value })}
-            className="rounded-lg border border-border bg-surface px-2 py-1 text-foreground"
+            // Un `<select>` prend la largeur de sa plus longue option : certains
+            // réseaux de la base IRVE ont des noms à rallonge, qui faisaient
+            // déborder l'écran sur mobile.
+            className="max-w-44 sm:max-w-60 rounded-lg border border-border bg-surface px-2 py-1 text-foreground"
           >
-            <option value="all">Toutes</option>
+            <option value="all">{electricity ? 'Tous' : 'Toutes'}</option>
             {brandOptions(result.brands, params.brand).map(({ brand, stationCount }) => (
               <option key={brand} value={brand}>
                 {brand} ({stationCount})
@@ -143,6 +165,26 @@ export function FuelExplorer({ params, result }: FuelExplorerProps) {
             ))}
           </select>
         </label>
+
+        {electricity && (
+          <label className="inline-flex items-center gap-1.5 text-muted">
+            Puissance
+            <select
+              value={params.minPowerKw ?? 'all'}
+              onChange={(event) =>
+                go({ minPowerKw: event.target.value === 'all' ? null : Number(event.target.value) })
+              }
+              className="rounded-lg border border-border bg-surface px-2 py-1 text-foreground"
+            >
+              <option value="all">toutes</option>
+              {POWER_OPTIONS.map((kw) => (
+                <option key={kw} value={kw}>
+                  ≥ {kw} kW
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
 
         {params.fuel !== null && (
           <label className="inline-flex items-center gap-1.5 text-muted">
@@ -160,8 +202,10 @@ export function FuelExplorer({ params, result }: FuelExplorerProps) {
 
         <span className="text-xs text-faint ml-auto">
           {result.lastImportAt
-            ? `Prix officiels importés ${timeAgo(result.lastImportAt)}`
-            : 'Aucun import du flux officiel pour le moment'}
+            ? `${electricity ? 'Base des bornes importée' : 'Prix officiels importés'} ${timeAgo(result.lastImportAt)}`
+            : electricity
+              ? 'Aucun import de la base des bornes pour le moment'
+              : 'Aucun import du flux officiel pour le moment'}
         </span>
       </div>
 
@@ -192,8 +236,9 @@ export function FuelExplorer({ params, result }: FuelExplorerProps) {
             center={{ lat: params.lat, lng: params.lng }}
             radiusKm={params.radiusKm}
             stations={result.stations}
-            fuel={params.fuel}
+            fuel={fuel}
             tierOf={tierOf}
+            chargingStations={result.chargingStations}
             selectedId={selectedId}
             onSelect={setSelectedId}
             onMoveEnd={setMapCenter}
@@ -211,25 +256,51 @@ export function FuelExplorer({ params, result }: FuelExplorerProps) {
 
         <div className="lg:h-[calc(100vh-14rem)] lg:overflow-y-auto lg:pr-1">
           <p className="mb-2 text-sm text-muted">
-            {result.stations.length} station{result.stations.length > 1 ? 's' : ''}
+            {shown} station{shown > 1 ? 's' : ''}
+            {electricity && ` de recharge`}
             {params.brand !== null && ` ${params.brand}`} à moins de{' '}
             {params.radiusKm} km
             {result.truncated && ' (liste plafonnée — réduisez le rayon pour tout voir)'}
             {' · '}
-            <span title={`Prix déclarés il y a plus de ${result.staleAfterHours} h`}>⚠️ = prix ancien</span>
-            {' · '}
-            <span title="Une station favorite déclenche une alerte quand un carburant surveillé y tombe en rupture, risque de l’être dans les 24 h, ou redevient disponible">
-              ★ = alertes rupture et retour
-            </span>
+            {electricity ? (
+              <>
+                <span title="Prix de l’énergie toutes taxes comprises, sans abonnement ; les frais de temps ou de stationnement sont indiqués à part">
+                  prix TTC au kWh
+                </span>
+                {' · '}
+                <span title="Prix lu dans le texte libre du tarif publié par l’aménageur (base IRVE) : à vérifier sur place">
+                  * = à vérifier
+                </span>
+              </>
+            ) : (
+              <>
+                <span title={`Prix déclarés il y a plus de ${result.staleAfterHours} h`}>⚠️ = prix ancien</span>
+                {' · '}
+                <span title="Une station favorite déclenche une alerte quand un carburant surveillé y tombe en rupture, risque de l’être dans les 24 h, ou redevient disponible">
+                  ★ = alertes rupture et retour
+                </span>
+              </>
+            )}
           </p>
-          <FuelStationList
-            stations={result.stations}
-            fuel={params.fuel}
-            brand={params.brand}
-            tierOf={tierOf}
-            selectedId={selectedId}
-            onSelect={setSelectedId}
-          />
+          {electricity ? (
+            <ChargingStationList
+              stations={result.chargingStations}
+              brand={params.brand}
+              minPowerKw={params.minPowerKw}
+              tierOf={tierOf}
+              selectedId={selectedId}
+              onSelect={setSelectedId}
+            />
+          ) : (
+            <FuelStationList
+              stations={result.stations}
+              fuel={fuel}
+              brand={params.brand}
+              tierOf={tierOf}
+              selectedId={selectedId}
+              onSelect={setSelectedId}
+            />
+          )}
         </div>
       </div>
     </div>

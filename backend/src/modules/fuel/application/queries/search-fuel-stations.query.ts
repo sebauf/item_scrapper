@@ -4,6 +4,7 @@ import { FavoriteStationRepository } from '../../domain/favorite-station.reposit
 import { FuelType } from '../../domain/fuel-type';
 import { isStale, STALE_AFTER_HOURS } from '../../domain/freshness-policy';
 import { RawStationSearch, StationSearch } from '../../domain/station-search';
+import { ChargingStationReadModel, ChargingStationRow } from '../ports/charging-station.read-model';
 import {
   BrandCount,
   FuelPriceRow,
@@ -30,8 +31,15 @@ export interface FuelStationView extends Omit<FuelStationRow, 'fuels'> {
   isFavorite: boolean;
 }
 
+export interface ChargingStationView extends Omit<ChargingStationRow, 'updatedAt'> {
+  updatedAt: string | null;
+}
+
 export interface FuelStationSearchResult {
+  /** Stations-service — vide quand la recherche porte sur l'électricité. */
   stations: FuelStationView[];
+  /** Bornes de recharge — vide sauf quand la recherche porte sur l'électricité. */
+  chargingStations: ChargingStationView[];
   truncated: boolean;
   /** Enseignes de la zone, filtre enseigne non appliqué — pour le sélecteur. */
   brands: BrandCount[];
@@ -42,7 +50,9 @@ export interface FuelStationSearchResult {
 
 /**
  * Stations autour d'un point, avec la fraîcheur de chaque prix déjà jugée et
- * l'état favori de chacune pour `owner`.
+ * l'état favori de chacune pour `owner` — ou, pour `fuel=electricite`, les
+ * bornes de recharge autour de ce point (autre collection, ni favori ni
+ * fraîcheur : ce sont des données statiques, datées par l'aménageur).
  *
  * Le favori est marqué ici plutôt que joint dans l'agrégation `$geoNear` : la
  * liste des favorites tient en quelques entrées, et le read model reste une
@@ -56,6 +66,7 @@ export class SearchFuelStationsQuery {
   constructor(
     private readonly readModel: FuelStationReadModel,
     private readonly favorites: FavoriteStationRepository,
+    private readonly chargingStations: ChargingStationReadModel,
   ) {}
 
   async execute(
@@ -64,6 +75,8 @@ export class SearchFuelStationsQuery {
     now: Date = new Date(),
   ): Promise<FuelStationSearchResult> {
     const search = StationSearch.create(raw);
+    if (search.isElectricity) return this.searchChargingStations(search);
+
     const [{ stations, truncated, brands, lastImportAt }, favorites] = await Promise.all([
       this.readModel.findNear(search),
       this.favorites.list(owner),
@@ -72,6 +85,23 @@ export class SearchFuelStationsQuery {
 
     return {
       stations: stations.map((station) => toView(station, now, favoriteIds)),
+      chargingStations: [],
+      truncated,
+      brands,
+      lastImportAt: lastImportAt?.toISOString() ?? null,
+      staleAfterHours: STALE_AFTER_HOURS,
+    };
+  }
+
+  private async searchChargingStations(search: StationSearch): Promise<FuelStationSearchResult> {
+    const { chargingStations, truncated, brands, lastImportAt } =
+      await this.chargingStations.findNear(search);
+    return {
+      stations: [],
+      chargingStations: chargingStations.map((station) => ({
+        ...station,
+        updatedAt: station.updatedAt?.toISOString() ?? null,
+      })),
       truncated,
       brands,
       lastImportAt: lastImportAt?.toISOString() ?? null,
