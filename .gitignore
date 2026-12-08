@@ -34,8 +34,9 @@ Thumbs.db
 
 # Claude Code — réglages et état locaux ignorés (settings.local.json…) ; le
 # harness du projet est versionné (les sessions cloud le reçoivent avec le
-# clone) : skills, hooks et settings.json.
+# clone) : skills, hooks, settings.json et la mémoire consolidée (memory/).
 .claude/*
 !.claude/skills/
 !.claude/hooks/
+!.claude/memory/
 !.claude/settings.json

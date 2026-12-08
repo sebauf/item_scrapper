@@ -16,7 +16,15 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Claude Code harness (`.claude/`, versioned)
 
 Cloud sessions get it from the clone; `.gitignore` lets through only
-`skills/`, `hooks/` and `settings.json` (`settings.local.json` stays personal).
+`skills/`, `hooks/`, `memory/` and `settings.json` (`settings.local.json` stays personal).
+
+- `memory/MEMORY.md` — consolidated memory of past sessions ("dreaming"):
+  pitfalls, verification methods that worked, decisions and why, known
+  unfixed defects — only what this file does not already say. Imported here,
+  so every session reads it. Public repo: code knowledge only, nothing about
+  the real server or any person. Refresh procedure at the end of the file.
+
+@.claude/memory/MEMORY.md
 
 - `settings.json` — `permissions.allow` (tests, typechecks, builds, read-only
   git; a cloud session reads it only when it has a single repository) and the
