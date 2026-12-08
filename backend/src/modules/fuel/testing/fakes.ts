@@ -1,4 +1,6 @@
 import {
+  ChargeFeeRow,
+  ChargingStationQuery,
   ChargingStationReadModel,
   ChargingStationRow,
   NearbyChargingStations,
@@ -107,8 +109,9 @@ export class FakeRestockForecastReadModel extends RestockForecastReadModel {
 }
 
 /**
- * Un Superchargeur : 24 points de 250 kW au tarif QualiCharge (frais
- * d'occupation compris), plus 2 points de 22 kW au prix lu dans le texte IRVE.
+ * Un Superchargeur : 24 points de 250 kW au tarif QualiCharge, qui change
+ * selon l'heure (frais de congestion compris), plus 2 points de 22 kW au prix
+ * lu dans le texte IRVE.
  */
 export function aChargingStation(overrides: Partial<ChargingStationRow> = {}): ChargingStationRow {
   return {
@@ -132,7 +135,17 @@ export function aChargingStation(overrides: Partial<ChargingStationRow> = {}): C
         free: false,
         pricePerKwh: 0.52,
         priceSource: 'qualicharge',
-        fees: [{ kind: 'parking', price: 30, afterMinutes: 5 }],
+        pricePerKwhRange: { min: 0.22, max: 0.52 },
+        fees: [
+          aChargeFee({
+            kind: 'congestion',
+            price: 30,
+            afterMinutes: 5,
+            minBatteryPercent: 80,
+            minOccupancyPercent: 85,
+          }),
+        ],
+        feesVaryByHour: false,
         tariffText: null,
         tariffUrl: null,
       },
@@ -143,7 +156,9 @@ export function aChargingStation(overrides: Partial<ChargingStationRow> = {}): C
         free: false,
         pricePerKwh: 0.39,
         priceSource: 'irve',
+        pricePerKwhRange: null,
         fees: [],
+        feesVaryByHour: false,
         tariffText: '0,39€ / kWh',
         tariffUrl: null,
       },
@@ -161,13 +176,26 @@ export const EMPTY_CHARGING_STATIONS: NearbyChargingStations = {
 
 export class FakeChargingStationReadModel extends ChargingStationReadModel {
   readonly calls: StationSearch[] = [];
+  readonly priceAts: Date[] = [];
 
   constructor(private readonly result: NearbyChargingStations = EMPTY_CHARGING_STATIONS) {
     super();
   }
 
-  findNear(search: StationSearch): Promise<NearbyChargingStations> {
+  findNear({ search, priceAt }: ChargingStationQuery): Promise<NearbyChargingStations> {
     this.calls.push(search);
+    this.priceAts.push(priceAt);
     return Promise.resolve(this.result);
   }
+}
+
+/** Un frais tel que l'import l'écrit, champs facultatifs à null. */
+export function aChargeFee(overrides: Partial<ChargeFeeRow> & Pick<ChargeFeeRow, 'kind' | 'price'>): ChargeFeeRow {
+  return {
+    afterMinutes: null,
+    untilMinutes: null,
+    minBatteryPercent: null,
+    minOccupancyPercent: null,
+    ...overrides,
+  };
 }

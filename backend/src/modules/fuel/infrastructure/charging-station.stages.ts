@@ -1,5 +1,6 @@
 import { Document } from 'mongodb';
 import { MAX_STATIONS, StationSearch } from '../domain/station-search';
+import { tariffHourSlot } from '../domain/tariff-hour';
 import { geoNear } from './fuel-station.stages';
 
 /**
@@ -19,17 +20,26 @@ import { geoNear } from './fuel-station.stages';
  * 3. le tri, puis le plafond `MAX_STATIONS` (+ 1 pour détecter la coupure),
  *    compté en stations.
  *
+ * Avant le regroupement, chaque point prend le prix et les frais de **l'heure
+ * de la recherche** : un tarif qui change selon l'heure porte une grille
+ * (`tariffHours`, 168 cases, heure de Paris → indice dans `tariffPeriods`),
+ * cf. pipeline/src/fuel/charging/ocpi.py. Sans grille, ou case sans prix au
+ * kWh, on garde `pricePerKwh` / `fees` du document, valables à toute heure
+ * (pire cas de la semaine). Le tri par prix et la couleur de la carte suivent
+ * donc le prix de l'heure.
+ *
  * La puissance minimale et le réseau entrent dans le `query` du `$geoNear` :
  * une station ne garde que ses points assez puissants, et disparaît si elle
  * n'en a aucun. Un point de puissance inconnue (`null`) ne passe pas un filtre
  * de puissance : qui demande ≥ 50 kW ne veut pas d'une borne qui tait la sienne.
  */
-export function nearChargingStationsPipeline(search: StationSearch): Document[] {
+export function nearChargingStationsPipeline(search: StationSearch, priceAt: Date): Document[] {
   const query = powerQuery(search);
   if (search.brand !== null) query.brand = search.brand;
 
   return [
     geoNear(search, query),
+    currentTariffStage(tariffHourSlot(priceAt)),
     {
       $group: {
         _id: {
@@ -38,9 +48,11 @@ export function nearChargingStationsPipeline(search: StationSearch): Document[] 
           powerKw: { $ifNull: ['$powerKw', null] },
           connectors: { $ifNull: ['$connectors', []] },
           free: { $ifNull: ['$free', false] },
-          pricePerKwh: { $ifNull: ['$pricePerKwh', null] },
+          pricePerKwh: { $ifNull: ['$currentTariff.pricePerKwh', '$pricePerKwh', null] },
           priceSource: { $ifNull: ['$priceSource', null] },
-          fees: { $ifNull: ['$fees', []] },
+          pricePerKwhRange: { $ifNull: ['$pricePerKwhRange', null] },
+          fees: { $ifNull: ['$currentTariff.fees', '$fees', []] },
+          feesVaryByHour: { $ifNull: ['$feesVaryByHour', false] },
           tariffText: { $ifNull: ['$tariffText', null] },
           tariffUrl: { $ifNull: ['$tariffUrl', null] },
         },
@@ -67,7 +79,9 @@ export function nearChargingStationsPipeline(search: StationSearch): Document[] 
             free: '$_id.free',
             pricePerKwh: '$_id.pricePerKwh',
             priceSource: '$_id.priceSource',
+            pricePerKwhRange: '$_id.pricePerKwhRange',
             fees: '$_id.fees',
+            feesVaryByHour: '$_id.feesVaryByHour',
             tariffText: '$_id.tariffText',
             tariffUrl: '$_id.tariffUrl',
           },
@@ -88,6 +102,24 @@ export function nearChargingStationsPipeline(search: StationSearch): Document[] 
     ...sortStages(search),
     { $limit: MAX_STATIONS + 1 },
   ];
+}
+
+/**
+ * `currentTariff` : la période de la case `slot`, ou null sans grille. Pas de
+ * `$project` : les autres champs du point restent lus par le `$group`.
+ */
+export function currentTariffStage(slot: number): Document {
+  return {
+    $addFields: {
+      currentTariff: {
+        $cond: [
+          { $isArray: '$tariffHours' },
+          { $arrayElemAt: ['$tariffPeriods', { $arrayElemAt: ['$tariffHours', slot] }] },
+          null,
+        ],
+      },
+    },
+  };
 }
 
 /**

@@ -156,6 +156,19 @@ describe('SearchFuelStationsQuery', () => {
       ]);
     });
 
+    it('lit les tarifs selon l’heure à l’instant de la requête, et le dit', async () => {
+      const chargingStations = new FakeChargingStationReadModel();
+
+      const result = await new SearchFuelStationsQuery(
+        new FakeFuelStationReadModel(),
+        new InMemoryFavoriteStationRepository(),
+        chargingStations,
+      ).execute(alice, { ...lyon, fuel: 'electricite' }, now);
+
+      expect(chargingStations.priceAts).toEqual([now]);
+      expect(result.priceAt).toBe('2026-10-26T12:00:00.000Z');
+    });
+
     it('une recherche de carburant ne lit pas les bornes', async () => {
       const chargingStations = new FakeChargingStationReadModel();
 
@@ -167,6 +180,7 @@ describe('SearchFuelStationsQuery', () => {
 
       expect(chargingStations.calls).toHaveLength(0);
       expect(result.chargingStations).toEqual([]);
+      expect(result.priceAt).toBeNull();
     });
   });
 });

@@ -2,12 +2,14 @@ import { Inject, Injectable } from '@nestjs/common';
 import { Db } from 'mongodb';
 import { MONGO_DB } from 'src/shared/infrastructure/mongo/mongo.tokens';
 import {
+  ChargeFeeRow,
   ChargeOfferRow,
+  ChargingStationQuery,
   ChargingStationReadModel,
   ChargingStationRow,
   NearbyChargingStations,
 } from '../application/ports/charging-station.read-model';
-import { MAX_STATIONS, StationSearch } from '../domain/station-search';
+import { MAX_STATIONS } from '../domain/station-search';
 import { nearChargingBrandsPipeline, nearChargingStationsPipeline } from './charging-station.stages';
 import { sortBrands } from './mongo-fuel-station.read-model';
 
@@ -27,8 +29,18 @@ export interface ChargingStationAggregate {
   maxPowerKw?: number | null;
   minPricePerKwh?: number | null;
   updatedAt?: Date | null;
-  offers: ChargeOfferRow[];
+  offers: StoredChargeOffer[];
 }
+
+/**
+ * Une offre telle que la rend l'agrégation : un document écrit avant les
+ * tarifs selon l'heure n'a ni fourchette, ni fin de frais, ni seuils.
+ */
+type StoredChargeOffer = Omit<ChargeOfferRow, 'fees' | 'pricePerKwhRange' | 'feesVaryByHour'> & {
+  fees: (Pick<ChargeFeeRow, 'kind' | 'price'> & Partial<ChargeFeeRow>)[];
+  pricePerKwhRange?: ChargeOfferRow['pricePerKwhRange'];
+  feesVaryByHour?: boolean;
+};
 
 export function toChargingStationRow(doc: ChargingStationAggregate): ChargingStationRow {
   const [longitude, latitude] = doc.location.coordinates;
@@ -45,9 +57,22 @@ export function toChargingStationRow(doc: ChargingStationAggregate): ChargingSta
     maxPowerKw: doc.maxPowerKw ?? null,
     minPricePerKwh: doc.minPricePerKwh ?? null,
     updatedAt: doc.updatedAt ?? null,
-    offers: doc.offers.map((offer) => ({
-      ...offer,
-      fees: offer.fees.map((fee) => ({ ...fee, afterMinutes: fee.afterMinutes ?? null })),
+    offers: doc.offers.map(toChargeOfferRow),
+  };
+}
+
+function toChargeOfferRow(offer: StoredChargeOffer): ChargeOfferRow {
+  return {
+    ...offer,
+    pricePerKwhRange: offer.pricePerKwhRange ?? null,
+    feesVaryByHour: offer.feesVaryByHour ?? false,
+    fees: offer.fees.map((fee) => ({
+      kind: fee.kind,
+      price: fee.price,
+      afterMinutes: fee.afterMinutes ?? null,
+      untilMinutes: fee.untilMinutes ?? null,
+      minBatteryPercent: fee.minBatteryPercent ?? null,
+      minOccupancyPercent: fee.minOccupancyPercent ?? null,
     })),
   };
 }
@@ -58,11 +83,11 @@ export class MongoChargingStationReadModel extends ChargingStationReadModel {
     super();
   }
 
-  async findNear(search: StationSearch): Promise<NearbyChargingStations> {
+  async findNear({ search, priceAt }: ChargingStationQuery): Promise<NearbyChargingStations> {
     const collection = this.db.collection('charging_stations');
 
     const [docs, brands, latest] = await Promise.all([
-      collection.aggregate<ChargingStationAggregate>(nearChargingStationsPipeline(search)).toArray(),
+      collection.aggregate<ChargingStationAggregate>(nearChargingStationsPipeline(search, priceAt)).toArray(),
       collection
         .aggregate<{ _id: string; stationCount: number }>(nearChargingBrandsPipeline(search))
         .toArray(),
