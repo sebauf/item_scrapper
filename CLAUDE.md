@@ -621,10 +621,20 @@ with `timezone=UTC`.
   absent from this import), behind the same guard as the fuel import
   (`MIN_KEPT_RATIO`: fewer than half the known points, or none →
   `TruncatedFeedError`, nothing deleted). Price = energy **TTC per kWh**, in
-  order: QualiCharge (`ocpi.summarize_tariff`: the **highest** ENERGY component
-  of the tariff active now, VAT added unless `tax_included`; TIME / PARKING_TIME
-  / FLAT components become `fees`, reservation elements skipped, non-EUR →
-  ignored), else the IRVE free text (`tariff_text.read_text_tariff`, prudent:
+  order: QualiCharge (`ocpi.summarize_tariff`, on the tariff active now: the
+  OCPI rule — per dimension, the **first** element whose restrictions are met
+  applies — evaluated for each of the **168 hours of the week, Paris time**
+  (every time boundary of the register falls on the hour, measured
+  08/12/2026); an element under a session condition we can't know (duration,
+  kWh, power, battery) counts as a *possible* price, the highest possible one
+  is kept up to the first element without such a condition (worst case); VAT
+  added unless `tax_included`; TIME / PARKING_TIME / FLAT / CONGESTION_TIME
+  become `fees` (`afterMinutes` includes a free start written as a 0 € element
+  capped by `max_duration`, `untilMinutes`, and for congestion the
+  `minBatteryPercent` / `minOccupancyPercent` thresholds), reservation elements
+  skipped, non-EUR → ignored; `pricePerKwh` / `fees` = the week's worst case,
+  and a tariff that changes with the hour also gets its grid, see
+  `charging_stations` below), else the IRVE free text (`tariff_text.read_text_tariff`, prudent:
   only an amount **followed by its unit** — €/kWh or cts/kWh —, the highest if
   several, `gratuit` → 0, implausible > `MAX_PLAUSIBLE_PER_KWH` = 1.5 € dropped),
   else `null` (« tarif non communiqué »). The text is kept (filtered, ≤ 200 chars,
@@ -634,8 +644,14 @@ with `timezone=UTC`.
   a value without a letter → null); unknown spellings kept as-is. Measured on
   the real base (08/12/2026): 4 s parse, ~10 s import, 8.2 % of points priced
   by the IRVE text (5.4 % ≥ 150 kW, 12.4 % at 50–149 kW). The QualiCharge
-  register was unreachable from the dev sandbox: its parsing is tested on
-  fixtures only.
+  register (the data.gouv.fr URL redirects to
+  `proxy.transport.data.gouv.fr/resource/qualicharge-irve-ocpi-tarifs`, ~6 MB)
+  was read for real the same day, sandbox and production alike: 27.9 % of
+  points priced (QualiCharge 19.7 %, IRVE text 8.2 %; ≥ 150 kW 50.9 %,
+  50–149 kW 55.8 %, 22–49 kW 26.1 %, < 22 kW 6.6 % — AFIR requires a price
+  per kWh only from 50 kW), 3 166 points with an hourly grid, 2 400 of them
+  with a price per kWh that changes with the hour (Tesla mostly, ×2 between
+  off-peak and peak).
 - `backend/src/modules/fuel/` — reads `fuel_stations`, `GET /api/v1/fuel-stations`
   (`lat`, `lng` required; `radiusKm` ≤ 30, `fuel`, `sort=distance|price`, price
   sort requires `fuel`; `brand` = exact unified label, filtered inside `$geoNear`
@@ -648,7 +664,13 @@ with `timezone=UTC`.
   `chargingStations` (`stations: []`): after `$geoNear`, a first `$group` by
   station **and** identical offer (power, connectors, tariff) counts the points,
   a second one per station (`offers`, `pointCount`, `maxPowerKw`,
-  `minPricePerKwh`); the 200 cap counts **stations**. `minPowerKw` (electricity
+  `minPricePerKwh`); the 200 cap counts **stations**. Before grouping, each
+  point takes the price and fees of the **request's hour**
+  (`domain/tariff-hour.ts`: Paris weekday × 24 + hour → `$arrayElemAt` in
+  `tariffHours` / `tariffPeriods`, falling back to `pricePerKwh` / `fees`):
+  no external call, and `sort=price` / the pin colour follow the price of the
+  hour. The response carries `priceAt` (the request instant, null for fuels);
+  each offer its `pricePerKwhRange` (null if constant) and `feesVaryByHour`. `minPowerKw` (electricity
   only, else 400) goes into the `$geoNear` query (unknown power never passes);
   `sort=price` sorts on `minPricePerKwh`, stations without a price last.
   Each station carries `isFavorite` (for the requesting user). Also owns
@@ -697,7 +719,10 @@ with `timezone=UTC`.
   comes after « Tous »: brand defaults to **all networks** (`defaultBrandFor`),
   power filter `power=22|50|150` (→ `minPowerKw`), list `ChargingStationList`
   (offers « 12 × 22 kW · Type 2 », « dès » the cheapest, `*` = price read in
-  the free text, fees per minute, tariff text and link outside the select
+  the free text, a price that changes with the hour as « 0,22 €/kWh à 14 h »
+  + « 0,22–0,53 €/kWh selon l'heure » (`priceAt`, Paris time), fees per minute
+  with their window and congestion thresholds, « Frais variables selon
+  l'heure », tariff text and link outside the select
   button, no favourite star), one map pin per station (lowest price, else max
   power). Switching between fuels and electricity (`buildFuelChoiceHref`)
   resets the brand to the new choice's default and drops the power filter.
@@ -784,7 +809,7 @@ keywords, favourites, tracked URLs and favourite stations, and nothing else.
 - `fuel_shortages` — shortage history, one doc per episode, `_id = "<stationId>:<fuel>:<start ISO>"`; fields: `stationId`, `fuel`, `start`, `end` (null while ongoing), `source` (`live` | `archive`). Opened/closed by every fuel import (`episodes.record_live`, independent of the alert config), realigned nightly on the official archive (`sync_from_archive`: the archive wins over the period it covers, live episodes it doesn't know there are deleted), 200-day retention. Read by the risk forecast
 - `fuel_shortage_forecasts` — published 24 h shortage risk, one doc per (favourite station × available fuel), `_id = "<stationId>:<fuel>"`; fields: `stationId`, `fuel`, `risk` (0..1, 3 decimals), `computedAt`, `horizonHours` (24). Replaced after every fuel import (`shortage_forecast/forecasts.py`), emptied when no model is in service. Read by the backend (« Mes stations »)
 - `fuel_restock_forecasts` — published 24 h restock chance, one doc per (favourite station × fuel in shortage for < 7 days), `_id = "<stationId>:<fuel>"`; fields: `stationId`, `fuel`, `probability` (0..1, 3 decimals), `computedAt`, `horizonHours` (24). Replaced after every fuel import (`restock_forecast/forecasts.py`), emptied when no model is in service. Read by the backend (« Mes stations »)
-- `charging_stations` — one doc per EV **charge point** (IRVE `id_pdc_itinerance` as `_id`); fields: `stationId` (`id_station_itinerance`), `stationName`, `address`, `location` (GeoJSON Point, **[lng, lat]**), `brand` (unified network or null), `operator`, `powerKw` (null if unknown), `connectors[]` (type2/ccs/chademo/ef/other), `free`, `pricePerKwh` (TTC, null if unknown), `priceSource` (`qualicharge` | `irve` | null), `fees[]` (`kind` time/parking/flat, `price` € per hour or per session, `afterMinutes`), `tariffText`, `tariffUrl`, `updatedAt` (operator's `date_maj`), `importedAt`. Written only by the daily EV import; indexes `location_2dsphere`, `importedAt_desc` (backend `ensureIndexes`)
+- `charging_stations` — one doc per EV **charge point** (IRVE `id_pdc_itinerance` as `_id`); fields: `stationId` (`id_station_itinerance`), `stationName`, `address`, `location` (GeoJSON Point, **[lng, lat]**), `brand` (unified network or null), `operator`, `powerKw` (null if unknown), `connectors[]` (type2/ccs/chademo/ef/other), `free`, `pricePerKwh` (TTC, worst case of the week, null if unknown), `priceSource` (`qualicharge` | `irve` | null), `fees[]` (`kind` time/parking/flat/congestion, `price` € per hour or per session, `afterMinutes`, `untilMinutes`, `minBatteryPercent` / `minOccupancyPercent` for congestion; worst case of the week), only for a tariff that changes with the hour (else null / false): `tariffPeriods[]` (`{ pricePerKwh, fees }`, distinct), `tariffHours[]` (168 indexes into it, Monday 0 h Paris first), `pricePerKwhRange` (`{ min, max }`, null if the price per kWh is constant), `feesVaryByHour`, then `tariffText`, `tariffUrl`, `updatedAt` (operator's `date_maj`), `importedAt`. Written only by the daily EV import; indexes `location_2dsphere`, `importedAt_desc` (backend `ensureIndexes`)
 - `fuel_restock_models` — same shape as `fuel_shortage_models`, for the restock model. Written only by the daily training task (`restock_forecast.train`)
 - `fuel_shortage_models` — `_id: "current"` = the model in service (`payload` pickle, `trainedAt`, `dataUntil`, `metrics.test` / `metrics.baseline`, `featureColumns`, `sklearnVersion`); `_id: "last_rejected"` = last refused training and why. Written only by `shortage_forecast.train`
 - Upsert by `(url, day)` in `items_raw` → re-runs update existing items without duplicates

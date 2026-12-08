@@ -13,8 +13,10 @@ importé dans chaque session).
   data.economie.gouv.fr, data.gouv.fr (export OSM), openfoodfacts, tuiles OSM (carte grise :
   normal). **Joignable** : `donnees.roulez-eco.fr`, miroir XML des déclarations carburant
   (`opendata/annee/<y>`, `jour/<AAAAMMJJ>`, `instantane`) ; `proxy.transport.data.gouv.fr` (base IRVE
-  consolidée ; le registre QualiCharge, lui, reste injoignable). Ce qui n'a pas tourné contre la vraie
-  source (crawl, API, `$geoNear`) se dit non vérifié.
+  consolidée, flux dynamique IRVE, registre QualiCharge : `resource/qualicharge-irve-ocpi-tarifs`, cible
+  de la redirection data.gouv.fr). Ce qui n'a pas tourné contre la vraie source (crawl, API, `$geoNear`)
+  se dit non vérifié. Un sous-agent `web-fetch` lit parfois ce que le proxy coupe (il a trouvé la
+  redirection).
 - Pas de Docker ni de `mongod`. Vrai Mongo 7 : `mongodb-memory-server` de `e2e/` (`npm ci` dans
   `e2e/`, `createRequire('<repo>/e2e/package.json')`). mongomock cale au-delà de ~100 k docs.
 - `pkill -f "<motif>"` tue le shell qui le lance (exit 144, la suite ne tourne pas) : tuer par PID,
@@ -36,13 +38,17 @@ importé dans chaque session).
   propriétaire supprime une branche distante, le dire tout de suite).
 - Hook : non testable dans la session qui le crée →
   `CLAUDE_CODE_REMOTE=true CLAUDE_PROJECT_DIR=$PWD .claude/hooks/session-start.sh`. Tester l'échec.
+- Vérifier en production : l'utilisateur ouvre une session sur sa machine ; `send_message` vers elle
+  demande sa confirmation (`confirm_repository_trust`), et sa réponse peut ne pas revenir → la lire
+  avec `list_events`. Lui demander de la lecture seule, sans secret recopié.
 - CI : push GHCR parfois `denied: write_package` avec tests verts → relancer les jobs en échec.
   Avant d'interpréter un résultat produit par une image, prouver laquelle a tourné.
 
 ### Méthodes de vérification qui ont payé
 - **Contrat sans Docker** : Mongo en mémoire → `node backend/dist/main.js` (`MONGODB_URI`,
   `BACKEND_AUTH_SECRET`) → `npm run gen:api` dans `frontend/` **et** `mcp/`. Régénérer avant de
-  modifier doit donner un diff vide ; le diff final, les seuls ajouts attendus.
+  modifier doit donner un diff vide ; le diff final, les seuls ajouts attendus. L'URI : `grep
+  '^mongodb://'` (le 1er lancement écrit d'abord le téléchargement de `mongod`).
 - **Vraie page malgré Google** : `e2e/lib/forge.mjs` (`sessionCookie`) + `AUTH_TRUST_HOST=true` +
   `next start`/`next dev` avec `BACKEND_URL` vers un faux backend ou le vrai. Capture Playwright
   relue : a trouvé un défaut invisible aux tests à chaque session UI. Ne pas renoncer « faute de
@@ -82,7 +88,7 @@ importé dans chaque session).
   la même source, sinon la ligne revient.
 - Route supprimée → `.next/types` périmé (TS2307) : le supprimer. Rebuild après un build cassé.
 - Dates : `toLocaleDateString` sans `timeZone`, ou ISO découpée à la main → la veille sur serveur
-  UTC. Motif de revue.
+  UTC. Motif de revue. `hour: 'numeric'` en fr-FR rend « 00 » à minuit.
 - Grille sans gabarit + `truncate` → colonne qui s'élargit (747 px sur 360) : `grid-cols-1` ou
   `min-w-0`.
 - Leaflet : popup ouverte pendant `flyTo` → carte figée (`map.once('moveend')`). `leaflet.css` passe
