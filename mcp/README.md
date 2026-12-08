@@ -51,7 +51,7 @@ développeur.
 | `list_favorites` | produits favoris + aperçu de leur évolution de prix | lecture seule |
 | `add_favorite` | met un produit en favori (garantit aussi son suivi) | écriture, idempotent |
 | `remove_favorite` | retire un favori (le suivi de prix continue) | écriture, idempotent |
-| `find_fuel_stations` | stations autour de coordonnées GPS, prix et ruptures, tri distance/prix | lecture seule |
+| `find_fuel_stations` | stations autour de coordonnées GPS, prix et ruptures, tri distance/prix ; bornes de recharge avec `fuel=electricite` (puissance, prix au kWh, `minPowerKw`) | lecture seule |
 | `list_favorite_stations` | « Mes stations » : prix + prévision 24 h (rupture ou retour) par carburant | lecture seule |
 | `add_favorite_station` | ajoute une station favorite (surveillée par les alertes carburant) | écriture, idempotent |
 | `remove_favorite_station` | retire une station favorite | écriture, idempotent |
@@ -73,6 +73,11 @@ d'être importé.
 - **`limit`** (défaut 10, au plus 50) : le backend renvoie jusqu'à 200 stations,
   taillé pour une carte. Le tri est déjà fait côté backend, l'outil ne garde que
   la tête de liste et dit combien il en a omis.
+- **Électricité** (`fuel=electricite`) : les bornes de la base IRVE, points
+  identiques regroupés en offres, prix TTC au kWh avec sa provenance (déclaré
+  sur QualiCharge, ou lu dans le texte libre de l'aménageur et « à vérifier »),
+  frais à la minute. Sans identifiant affiché : une borne ne se met pas en
+  favori, les alertes ne concernent que les carburants.
 - **Heures de Paris** (`format-time.ts`, pour toutes les dates, produits
   compris) : le backend parle UTC, l'utilisateur non. Une prévision est rendue « avant <fin de l'horizon> », jamais comme une
   heure d'événement — le modèle prédit un événement *dans les 24 h*.

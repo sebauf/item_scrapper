@@ -5,8 +5,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Stack
 
 - **Scrapper** (`scrapper/`): Node.js + TypeScript, clean architecture (domain / application / infrastructure), [Crawlee](https://crawlee.dev/) with `PlaywrightCrawler`, MongoDB driver v6
-- **Pipeline** (`pipeline/`): Python 3, pandas + numpy, reads `items_raw` → writes `price_history` + `deal_scores` in MongoDB; also imports the official fuel-price feed into `fuel_stations`, and trains two scikit-learn models forecasting, 24 h ahead, fuel shortages (available fuel) and restocks (fuel in shortage)
-- **Airflow** (`airflow/`): orchestrates the daily scrape → purge → refine → score pipeline, plus a separate fuel-price import DAG (every 30 min) and a daily training DAG for the shortage and restock models
+- **Pipeline** (`pipeline/`): Python 3, pandas + numpy, reads `items_raw` → writes `price_history` + `deal_scores` in MongoDB; also imports the official fuel-price feed into `fuel_stations` and, daily, the national EV charge-point base (IRVE + QualiCharge tariffs) into `charging_stations`, and trains two scikit-learn models forecasting, 24 h ahead, fuel shortages (available fuel) and restocks (fuel in shortage)
+- **Airflow** (`airflow/`): orchestrates the daily scrape → purge → refine → score pipeline, plus a separate fuel-price import DAG (every 30 min), a daily EV charge-point import DAG and a daily training DAG for the shortage and restock models
 - **Backend** (`backend/`): NestJS 11 on Fastify, DDD + CQRS-lite, MongoDB driver v6 — the only applicative reader of the DB
 - **Frontend** (`frontend/`): Next.js 15, React 19, Tailwind CSS v4, Auth.js v5 (Google login, mandatory) — **no DB driver**; calls the backend API server-side (`BACKEND_URL`), signing each call with the user's identity
 - **MCP** (`mcp/`): MCP server (`@modelcontextprotocol/sdk`, Streamable HTTP) exposing the backend API as tools for an external LLM agent — **no DB driver**, calls the backend over HTTP like the frontend, on behalf of one configured account (`MCP_USER_EMAIL`)
@@ -121,6 +121,7 @@ python -m src.maintenance.purge_dead_products   # purge only (deletes data)
 python -m src.refine.build_price_history        # refine only
 python -m src.scoring.score                     # score only
 python -m src.fuel.import_stations              # import fuel prices (calls data.economie.gouv.fr)
+python -m src.fuel.charging.import_charging     # import EV charge points + kWh tariffs (IRVE + QualiCharge, ~10 s)
 python -m src.fuel.shortage_forecast.train      # train the 24 h shortage + restock models (downloads the yearly archives, ~6 min)
 python -m src.fuel.restock_forecast.train       # restock model only, by hand (downloads the archives, no fuel_shortages resync)
 python -m src.reports.identity_coverage         # read-only: share of offers comparable strictly (EAN + pack size), no scraping
@@ -307,6 +308,13 @@ after the ministry regenerates its yearly archive (~23:40), resyncs
 on the same history (the archive is read once). 45 min timeout, one retry after
 30 min. Independent of the import: a failure only stops the *risk* alert and
 the forecasts of « Mes stations » (and only once a model is 7 days old).
+
+`airflow/dags/ev_charging_dag.py` — `13 6 * * *` **Europe/Paris**, single task
+`import_charging_stations` (`python -m src.fuel.charging.import_charging`):
+static data only (charge points, power, tariffs — no live availability), the
+IRVE base being consolidated once a day. 20 min timeout, two retries after
+20 min, `max_active_runs=1`. Independent of every other DAG: it touches only
+`charging_stations`. Born paused, like every new DAG.
 
 All DAGs build their container tasks through `airflow/dags/pipeline_tasks.py`
 (listed in `.airflowignore`; importable because Airflow puts `dags_folder` on
@@ -600,6 +608,34 @@ with `timezone=UTC`.
   known `shortageSince`), written to `fuel_restock_forecasts` (`probability`
   field); same replace / empty-without-model / untouched-on-failure rules. No
   alert uses it (display only).
+- **Electricity (EV charging) — `pipeline/src/fuel/charging/`**. Electricity is
+  a choice of the fuel selector but **not a `FuelCode`**: it stays out of
+  `fuel/fuels.py` (whose order encodes the models' `fuel` variable), out of
+  « Tous » (a price per kWh doesn't compare with a price per litre), out of
+  favourites, alerts and forecasts. Sources: the consolidated **IRVE** static
+  base (schema etalab `schema-irve-statique`, Licence Ouverte; fetched through
+  `proxy.transport.data.gouv.fr`, `irve.IRVE_URL`, streamed) and the
+  **QualiCharge** tariff register (AFIR art. 20 ad hoc prices, OCPI `Tariff`
+  objects, `qualicharge.TARIFFS_URL`). `import_charging.py` writes **one doc
+  per charge point** (`ReplaceOne` upserts by batches, then deletes the points
+  absent from this import), behind the same guard as the fuel import
+  (`MIN_KEPT_RATIO`: fewer than half the known points, or none →
+  `TruncatedFeedError`, nothing deleted). Price = energy **TTC per kWh**, in
+  order: QualiCharge (`ocpi.summarize_tariff`: the **highest** ENERGY component
+  of the tariff active now, VAT added unless `tax_included`; TIME / PARKING_TIME
+  / FLAT components become `fees`, reservation elements skipped, non-EUR →
+  ignored), else the IRVE free text (`tariff_text.read_text_tariff`, prudent:
+  only an amount **followed by its unit** — €/kWh or cts/kWh —, the highest if
+  several, `gratuit` → 0, implausible > `MAX_PLAUSIBLE_PER_KWH` = 1.5 € dropped),
+  else `null` (« tarif non communiqué »). The text is kept (filtered, ≤ 200 chars,
+  URLs moved to `tariffUrl`) only when the price is not QualiCharge's. Register
+  unreachable → the tariffs already stored are kept. Networks: `nom_enseigne`
+  folded by `networks.normalize_network` (prefix aliases on `brands.brand_key`;
+  a value without a letter → null); unknown spellings kept as-is. Measured on
+  the real base (08/12/2026): 4 s parse, ~10 s import, 8.2 % of points priced
+  by the IRVE text (5.4 % ≥ 150 kW, 12.4 % at 50–149 kW). The QualiCharge
+  register was unreachable from the dev sandbox: its parsing is tested on
+  fixtures only.
 - `backend/src/modules/fuel/` — reads `fuel_stations`, `GET /api/v1/fuel-stations`
   (`lat`, `lng` required; `radiusKm` ≤ 30, `fuel`, `sort=distance|price`, price
   sort requires `fuel`; `brand` = exact unified label, filtered inside `$geoNear`
@@ -607,6 +643,14 @@ with `timezone=UTC`.
   the radius with their station count, fuel filter applied but **not** the brand
   filter (otherwise the selector would only offer the chosen brand). `$geoNear` on the `location_2dsphere` index (created by
   the backend's `ensureIndexes`), capped at 200 stations (`truncated` flag).
+  `fuel=electricite` reads `charging_stations` instead
+  (`ChargingStationReadModel`, `charging-station.stages.ts`) and fills
+  `chargingStations` (`stations: []`): after `$geoNear`, a first `$group` by
+  station **and** identical offer (power, connectors, tariff) counts the points,
+  a second one per station (`offers`, `pointCount`, `maxPowerKw`,
+  `minPricePerKwh`); the 200 cap counts **stations**. `minPowerKw` (electricity
+  only, else 400) goes into the `$geoNear` query (unknown power never passes);
+  `sort=price` sorts on `minPricePerKwh`, stations without a price last.
   Each station carries `isFavorite` (for the requesting user). Also owns
   **favourite stations** (`favorite_stations`, per user, the only fuel
   collection the backend writes):
@@ -649,6 +693,14 @@ with `timezone=UTC`.
   star) and in the map popup next to the OSM itinerary. The link is a text search
   « brand, address, postcode city » so Google resolves the station's place card
   (better navigation); coordinates only when the feed has no address.
+  **« ⚡ Électricité »** (`fuel=electricite`, `ELECTRICITY` in `lib/fuel.ts`)
+  comes after « Tous »: brand defaults to **all networks** (`defaultBrandFor`),
+  power filter `power=22|50|150` (→ `minPowerKw`), list `ChargingStationList`
+  (offers « 12 × 22 kW · Type 2 », « dès » the cheapest, `*` = price read in
+  the free text, fees per minute, tariff text and link outside the select
+  button, no favourite star), one map pin per station (lowest price, else max
+  power). Switching between fuels and electricity (`buildFuelChoiceHref`)
+  resets the brand to the new choice's default and drops the power filter.
 
 ### Key frontend files
 
@@ -661,7 +713,7 @@ with `timezone=UTC`.
 - `src/app/keyword/[slug]/page.tsx` — product grid, server-side filter/sort/paginate
 - `src/app/product/[id]/page.tsx` — product detail with price chart; `id` is the opaque id returned by the API
 - `src/app/profile/page.tsx` + `src/components/ProfileForm.tsx` — phone number + watched fuels for the fuel alerts (restock, shortage, 24 h risk), and its status (`fuelAlerts.missing` from the backend); reached from the avatar in `UserMenu`
-- `src/app/fuel/page.tsx` + `src/components/FuelExplorer.tsx` / `FuelMap.tsx` — fuel-price map; `src/lib/fuel.ts` holds its URL parsing and display rules
+- `src/app/fuel/page.tsx` + `src/components/FuelExplorer.tsx` / `FuelMap.tsx` — fuel-price map; `src/lib/fuel.ts` holds its URL parsing and display rules; `src/components/ChargingStationList.tsx` — EV charging stations (`fuel=electricite`)
 - `src/app/fuel/favorites/page.tsx` + `src/components/FavoriteStationCard.tsx` — « Mes stations »: prices of the user's favourite stations + 24 h forecast per fuel: shortage risk if available, restock chance if in shortage
 - `src/lib/api.ts` — the single data access point: typed client over the backend API; adds `Authorization` (internal token for the session's email) to every call, redirects to `/login` without session
 - `src/lib/api-types.ts` — **generated** from `/openapi.json`, do not edit by hand
@@ -694,7 +746,8 @@ Sixteen tools. Products: `get_dashboard`, `list_keywords`, `search_products`,
 (write, annotated destructive — clients use those annotations to prompt for
 confirmation), `add_favorite` / `remove_favorite` (write, idempotent). Fuel:
 `find_fuel_stations` (lat/lng — no geocoding; `limit` default 10, max 50,
-cut client-side from the backend's 200), `list_favorite_stations` (prices +
+cut client-side from the backend's 200; `fuel=electricite` + `minPowerKw` →
+charging stations, no id shown since none can be a favourite), `list_favorite_stations` (prices +
 24 h shortage / restock outlook), `add_favorite_station` /
 `remove_favorite_station` (idempotent `PUT` / `DELETE`; adding one enrols the
 station in the user's fuel alerts, so the instructions tell the agent to do it
@@ -731,6 +784,7 @@ keywords, favourites, tracked URLs and favourite stations, and nothing else.
 - `fuel_shortages` — shortage history, one doc per episode, `_id = "<stationId>:<fuel>:<start ISO>"`; fields: `stationId`, `fuel`, `start`, `end` (null while ongoing), `source` (`live` | `archive`). Opened/closed by every fuel import (`episodes.record_live`, independent of the alert config), realigned nightly on the official archive (`sync_from_archive`: the archive wins over the period it covers, live episodes it doesn't know there are deleted), 200-day retention. Read by the risk forecast
 - `fuel_shortage_forecasts` — published 24 h shortage risk, one doc per (favourite station × available fuel), `_id = "<stationId>:<fuel>"`; fields: `stationId`, `fuel`, `risk` (0..1, 3 decimals), `computedAt`, `horizonHours` (24). Replaced after every fuel import (`shortage_forecast/forecasts.py`), emptied when no model is in service. Read by the backend (« Mes stations »)
 - `fuel_restock_forecasts` — published 24 h restock chance, one doc per (favourite station × fuel in shortage for < 7 days), `_id = "<stationId>:<fuel>"`; fields: `stationId`, `fuel`, `probability` (0..1, 3 decimals), `computedAt`, `horizonHours` (24). Replaced after every fuel import (`restock_forecast/forecasts.py`), emptied when no model is in service. Read by the backend (« Mes stations »)
+- `charging_stations` — one doc per EV **charge point** (IRVE `id_pdc_itinerance` as `_id`); fields: `stationId` (`id_station_itinerance`), `stationName`, `address`, `location` (GeoJSON Point, **[lng, lat]**), `brand` (unified network or null), `operator`, `powerKw` (null if unknown), `connectors[]` (type2/ccs/chademo/ef/other), `free`, `pricePerKwh` (TTC, null if unknown), `priceSource` (`qualicharge` | `irve` | null), `fees[]` (`kind` time/parking/flat, `price` € per hour or per session, `afterMinutes`), `tariffText`, `tariffUrl`, `updatedAt` (operator's `date_maj`), `importedAt`. Written only by the daily EV import; indexes `location_2dsphere`, `importedAt_desc` (backend `ensureIndexes`)
 - `fuel_restock_models` — same shape as `fuel_shortage_models`, for the restock model. Written only by the daily training task (`restock_forecast.train`)
 - `fuel_shortage_models` — `_id: "current"` = the model in service (`payload` pickle, `trainedAt`, `dataUntil`, `metrics.test` / `metrics.baseline`, `featureColumns`, `sklearnVersion`); `_id: "last_rejected"` = last refused training and why. Written only by `shortage_forecast.train`
 - Upsert by `(url, day)` in `items_raw` → re-runs update existing items without duplicates

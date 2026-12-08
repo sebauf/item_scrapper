@@ -12,7 +12,8 @@ importé dans chaque session).
 - Proxy : **coupés** amazon.fr (202 vide ou page anti-robot, ne pas contourner),
   data.economie.gouv.fr, data.gouv.fr (export OSM), openfoodfacts, tuiles OSM (carte grise :
   normal). **Joignable** : `donnees.roulez-eco.fr`, miroir XML des déclarations carburant
-  (`opendata/annee/<y>`, `jour/<AAAAMMJJ>`, `instantane`). Ce qui n'a pas tourné contre la vraie
+  (`opendata/annee/<y>`, `jour/<AAAAMMJJ>`, `instantane`) ; `proxy.transport.data.gouv.fr` (base IRVE
+  consolidée ; le registre QualiCharge, lui, reste injoignable). Ce qui n'a pas tourné contre la vraie
   source (crawl, API, `$geoNear`) se dit non vérifié.
 - Pas de Docker ni de `mongod`. Vrai Mongo 7 : `mongodb-memory-server` de `e2e/` (`npm ci` dans
   `e2e/`, `createRequire('<repo>/e2e/package.json')`). mongomock cale au-delà de ~100 k docs.
@@ -128,6 +129,9 @@ importé dans chaque session).
 - `airflow-scheduler.yaml` : `HOSTNAME_CALLABLE` par IP de Pod, cause probable de logs introuvables
   après recréation du scheduler (correctif hostname + Service headless non fusionné).
 - Pas de script versionné pour `gen:api` sans backend.
+- Bornes : noms d'enseigne IRVE inconnus gardés tels quels (« McDonald's - Clichy Sous Bois »,
+  « ZAC de … ») dans le sélecteur de réseau ; prix du texte libre faux sur un tarif heures pleines
+  sans unité (« 6ct from 6am | 3ct/kwh » → 0,03 €). Repérés le 2026-12-08 sur la base réelle.
 
 ## Décisions et pourquoi
 - **Monolithe modulaire** : Mongo partagée, chaque collection appartient à son écrivain, écritures
