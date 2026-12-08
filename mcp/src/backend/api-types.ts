@@ -629,6 +629,102 @@ export interface components {
             /** @description Station favorite — surveillée par l’alerte de réapprovisionnement */
             isFavorite: boolean;
         };
+        ChargeFeeResponse: {
+            /**
+             * @description time = par heure de charge, parking = par heure d’occupation, flat = par session
+             * @enum {string}
+             */
+            kind: "time" | "parking" | "flat";
+            /**
+             * @description TTC : € par heure (time, parking) ou € par session (flat)
+             * @example 6
+             */
+            price: number;
+            /**
+             * @description Durée de charge à partir de laquelle il s’applique — null : dès le départ
+             * @example 45
+             */
+            afterMinutes: number | null;
+        };
+        ChargeOfferResponse: {
+            /**
+             * @description Nombre de points de charge identiques de la station
+             * @example 4
+             */
+            count: number;
+            /**
+             * @description Puissance nominale en kW — null si non renseignée
+             * @example 250
+             */
+            powerKw: number | null;
+            /**
+             * @example [
+             *       "ccs"
+             *     ]
+             */
+            connectors: ("type2" | "ccs" | "chademo" | "ef" | "other")[];
+            /** @description Recharge déclarée gratuite (prix au kWh alors 0) */
+            free: boolean;
+            /**
+             * @description Prix de l’énergie TTC au kWh, sans abonnement (le plus élevé s’il varie) — null si inconnu
+             * @example 0.59
+             */
+            pricePerKwh: number | null;
+            /**
+             * @description qualicharge = tarif structuré déclaré (AFIR) ; irve = lu dans le texte libre de la base IRVE
+             * @enum {string|null}
+             */
+            priceSource: "qualicharge" | "irve" | null;
+            /** @description Frais hors énergie, hors tri (tarif QualiCharge seulement) */
+            fees: components["schemas"]["ChargeFeeResponse"][];
+            /** @description Texte du tarif de la base IRVE, filtré et tronqué */
+            tariffText: string | null;
+            /** @description Grille tarifaire de l’opérateur */
+            tariffUrl: string | null;
+        };
+        ChargingStationResponse: {
+            /**
+             * @description Identifiant de la station (id_station_itinerance)
+             * @example FRTSLP29532
+             */
+            id: string;
+            /** @example Bailly-Romainvilliers, France */
+            name: string | null;
+            /**
+             * @description Réseau unifié, d’après la base IRVE
+             * @example Tesla
+             */
+            brand: string | null;
+            /** @example Tesla */
+            operator: string | null;
+            /** @example Avenue Johannes Gutenberg */
+            address: string;
+            /** @example 48.83665 */
+            latitude: number;
+            /** @example 2.80001 */
+            longitude: number;
+            /**
+             * @description Distance au centre de recherche, à vol d’oiseau
+             * @example 1.234
+             */
+            distanceKm: number;
+            /**
+             * @description Points de charge retenus (puissance minimale appliquée)
+             * @example 24
+             */
+            pointCount: number;
+            /** @example 250 */
+            maxPowerKw: number | null;
+            /**
+             * @description Prix au kWh de l’offre la moins chère — celui que trie sort=price
+             * @example 0.52
+             */
+            minPricePerKwh: number | null;
+            /** @description Dernière mise à jour déclarée par l’aménageur (ISO 8601) — pas notre import */
+            updatedAt: string | null;
+            /** @description Points identiques regroupés, du plus puissant au moins puissant */
+            offers: components["schemas"]["ChargeOfferResponse"][];
+        };
         BrandCountResponse: {
             /**
              * @description Enseigne unifiée (OpenStreetMap, ODbL)
@@ -642,12 +738,15 @@ export interface components {
             stationCount: number;
         };
         FuelStationSearchResponse: {
+            /** @description Vide quand fuel=electricite */
             stations: components["schemas"]["FuelStationResponse"][];
+            /** @description Bornes de recharge — rempli seulement quand fuel=electricite */
+            chargingStations: components["schemas"]["ChargingStationResponse"][];
             /** @description Vrai si d’autres stations dépassaient le plafond de la réponse */
             truncated: boolean;
-            /** @description Enseignes présentes dans le rayon (carburant appliqué, enseigne non), par ordre alphabétique */
+            /** @description Enseignes présentes dans le rayon (carburant et puissance appliqués, enseigne non), par ordre alphabétique */
             brands: components["schemas"]["BrandCountResponse"][];
-            /** @description Dernier import du flux officiel */
+            /** @description Dernier import du flux officiel (de la base IRVE pour l’électricité) */
             lastImportAt: string | null;
             /**
              * @description Seuil au-delà duquel un prix est signalé ancien
@@ -1218,12 +1317,14 @@ export interface operations {
                 lng: string;
                 /** @description Rayon de recherche en km, au plus 30 */
                 radiusKm?: string;
-                /** @description Ne garder que les stations qui le vendent */
-                fuel?: "gazole" | "e10" | "sp98" | "sp95" | "e85" | "gplc";
+                /** @description Ne garder que les stations qui le vendent — « electricite » cherche des bornes de recharge (réponse dans `chargingStations`) */
+                fuel?: "gazole" | "e10" | "sp98" | "sp95" | "e85" | "gplc" | "electricite";
                 /** @description « price » exige « fuel » */
                 sort?: "distance" | "price";
                 /** @description Ne garder que cette enseigne — libellé exact, tel que renvoyé dans `brands` */
                 brand?: string;
+                /** @description Puissance minimale des points de charge, en kW (au plus 1000) — exige « fuel=electricite » */
+                minPowerKw?: string;
             };
             header?: never;
             path?: never;

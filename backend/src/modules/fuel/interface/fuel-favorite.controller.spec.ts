@@ -8,10 +8,12 @@ import { ShortageForecastReadModel } from '../application/ports/shortage-forecas
 import { ListFavoriteStationDetailsQuery } from '../application/queries/list-favorite-station-details.query';
 import { ListFavoriteStationsQuery } from '../application/queries/list-favorite-stations.query';
 import { SearchFuelStationsQuery } from '../application/queries/search-fuel-stations.query';
+import { ChargingStationReadModel } from '../application/ports/charging-station.read-model';
 import { FavoriteStationRepository } from '../domain/favorite-station.repository';
 import {
   aFuelPrice,
   aFuelStation,
+  FakeChargingStationReadModel,
   FakeFuelStationReadModel,
   FakeRestockForecastReadModel,
   FakeShortageForecastReadModel,
@@ -41,6 +43,7 @@ describe('Fuel favorites — API', () => {
         ListFavoriteStationDetailsQuery,
         SearchFuelStationsQuery,
         { provide: FavoriteStationRepository, useValue: favorites },
+        { provide: ChargingStationReadModel, useValue: new FakeChargingStationReadModel() },
         {
           provide: ShortageForecastReadModel,
           useValue: new FakeShortageForecastReadModel([

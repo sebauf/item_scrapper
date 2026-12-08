@@ -12,6 +12,10 @@ prend le libellé de ce réseau. C'est le premier mot qui nomme le réseau
 (« Electra … - E.Leclerc » est une borne Electra sur un parking Leclerc), d'où
 le préfixe plutôt qu'une recherche n'importe où dans le texte. Une valeur
 inconnue est gardée telle quelle : table de toilettage, pas liste blanche.
+
+Une valeur **sans aucune lettre** (« 1221 », « 465 »… : 1 659 points le
+08/12/2026, sans doute un identifiant interne saisi par erreur) ne nomme
+aucun réseau : elle vaut None, sinon le sélecteur proposerait des numéros.
 """
 from src.fuel.brands import brand_key
 
@@ -58,7 +62,7 @@ def normalize_network(raw: str | None) -> str | None:
     if raw is None:
         return None
     cleaned = " ".join(raw.split())
-    if not cleaned:
+    if not any(ch.isalpha() for ch in cleaned):
         return None
     key = brand_key(cleaned)
     for prefix, label in _PREFIXES:

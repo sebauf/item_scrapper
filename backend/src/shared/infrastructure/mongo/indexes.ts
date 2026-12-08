@@ -64,6 +64,18 @@ export const REQUIRED_INDEXES: readonly IndexDefinition[] = [
     reason: 'carte des carburants : date du dernier import du flux officiel',
   },
   {
+    collection: 'charging_stations',
+    keys: { location: '2dsphere' },
+    name: 'location_2dsphere',
+    reason: 'bornes de recharge (fuel=electricite) : $geoNear exige un index géospatial',
+  },
+  {
+    collection: 'charging_stations',
+    keys: { importedAt: -1 },
+    name: 'importedAt_desc',
+    reason: 'bornes de recharge : date du dernier import de la base IRVE',
+  },
+  {
     collection: 'keywords',
     keys: { subscribers: 1 },
     name: 'subscribers',

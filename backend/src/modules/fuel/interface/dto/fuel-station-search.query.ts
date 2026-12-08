@@ -1,9 +1,10 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsOptional, IsString } from 'class-validator';
-import { FUEL_TYPES } from '../../domain/fuel-type';
+import { ELECTRICITY, ENERGY_TYPES } from '../../domain/fuel-type';
 import {
   DEFAULT_RADIUS_KM,
   MAX_BRAND_LENGTH,
+  MAX_MIN_POWER_KW,
   MAX_RADIUS_KM,
   RawStationSearch,
   STATION_SORT_OPTIONS,
@@ -36,7 +37,10 @@ export class FuelStationSearchQueryDto implements RawStationSearch {
   @IsString()
   radiusKm?: string;
 
-  @ApiPropertyOptional({ enum: FUEL_TYPES, description: 'Ne garder que les stations qui le vendent' })
+  @ApiPropertyOptional({
+    enum: ENERGY_TYPES,
+    description: `Ne garder que les stations qui le vendent — « ${ELECTRICITY} » cherche des bornes de recharge (réponse dans \`chargingStations\`)`,
+  })
   @IsOptional()
   @IsString()
   fuel?: string;
@@ -58,4 +62,12 @@ export class FuelStationSearchQueryDto implements RawStationSearch {
   @IsOptional()
   @IsString()
   brand?: string;
+
+  @ApiPropertyOptional({
+    example: '50',
+    description: `Puissance minimale des points de charge, en kW (au plus ${MAX_MIN_POWER_KW}) — exige « fuel=${ELECTRICITY} »`,
+  })
+  @IsOptional()
+  @IsString()
+  minPowerKw?: string;
 }

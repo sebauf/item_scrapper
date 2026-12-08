@@ -1,4 +1,9 @@
 import { ApiProperty } from '@nestjs/swagger';
+import {
+  CHARGE_FEE_KINDS,
+  CONNECTOR_TYPES,
+  PRICE_SOURCES,
+} from '../../application/ports/charging-station.read-model';
 import { FUEL_TYPES } from '../../domain/fuel-type';
 
 /**
@@ -97,21 +102,169 @@ export class BrandCountResponse {
   stationCount!: number;
 }
 
+export class ChargeFeeResponse {
+  @ApiProperty({
+    enum: CHARGE_FEE_KINDS,
+    description: 'time = par heure de charge, parking = par heure d’occupation, flat = par session',
+  })
+  kind!: string;
+
+  @ApiProperty({ example: 6, description: 'TTC : € par heure (time, parking) ou € par session (flat)' })
+  price!: number;
+
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    example: 45,
+    description: 'Durée de charge à partir de laquelle il s’applique — null : dès le départ',
+  })
+  afterMinutes!: number | null;
+}
+
+export class ChargeOfferResponse {
+  @ApiProperty({ example: 4, description: 'Nombre de points de charge identiques de la station' })
+  count!: number;
+
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    example: 250,
+    description: 'Puissance nominale en kW — null si non renseignée',
+  })
+  powerKw!: number | null;
+
+  @ApiProperty({ enum: CONNECTOR_TYPES, isArray: true, example: ['ccs'] })
+  connectors!: string[];
+
+  @ApiProperty({ description: 'Recharge déclarée gratuite (prix au kWh alors 0)' })
+  free!: boolean;
+
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    example: 0.59,
+    description:
+      'Prix de l’énergie TTC au kWh, sans abonnement (le plus élevé s’il varie) — null si inconnu',
+  })
+  pricePerKwh!: number | null;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    enum: PRICE_SOURCES,
+    description:
+      'qualicharge = tarif structuré déclaré (AFIR) ; irve = lu dans le texte libre de la base IRVE',
+  })
+  priceSource!: string | null;
+
+  @ApiProperty({
+    type: [ChargeFeeResponse],
+    description: 'Frais hors énergie, hors tri (tarif QualiCharge seulement)',
+  })
+  fees!: ChargeFeeResponse[];
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description: 'Texte du tarif de la base IRVE, filtré et tronqué',
+  })
+  tariffText!: string | null;
+
+  @ApiProperty({ type: String, nullable: true, description: 'Grille tarifaire de l’opérateur' })
+  tariffUrl!: string | null;
+}
+
+export class ChargingStationResponse {
+  @ApiProperty({
+    description: 'Identifiant de la station (id_station_itinerance)',
+    example: 'FRTSLP29532',
+  })
+  id!: string;
+
+  @ApiProperty({ type: String, nullable: true, example: 'Bailly-Romainvilliers, France' })
+  name!: string | null;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: 'Tesla',
+    description: 'Réseau unifié, d’après la base IRVE',
+  })
+  brand!: string | null;
+
+  @ApiProperty({ type: String, nullable: true, example: 'Tesla' })
+  operator!: string | null;
+
+  @ApiProperty({ example: 'Avenue Johannes Gutenberg' })
+  address!: string;
+
+  @ApiProperty({ example: 48.83665 })
+  latitude!: number;
+
+  @ApiProperty({ example: 2.80001 })
+  longitude!: number;
+
+  @ApiProperty({ example: 1.234, description: 'Distance au centre de recherche, à vol d’oiseau' })
+  distanceKm!: number;
+
+  @ApiProperty({
+    example: 24,
+    description: 'Points de charge retenus (puissance minimale appliquée)',
+  })
+  pointCount!: number;
+
+  @ApiProperty({ type: Number, nullable: true, example: 250 })
+  maxPowerKw!: number | null;
+
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    example: 0.52,
+    description: 'Prix au kWh de l’offre la moins chère — celui que trie sort=price',
+  })
+  minPricePerKwh!: number | null;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description: 'Dernière mise à jour déclarée par l’aménageur (ISO 8601) — pas notre import',
+  })
+  updatedAt!: string | null;
+
+  @ApiProperty({
+    type: [ChargeOfferResponse],
+    description: 'Points identiques regroupés, du plus puissant au moins puissant',
+  })
+  offers!: ChargeOfferResponse[];
+}
+
 export class FuelStationSearchResponse {
-  @ApiProperty({ type: [FuelStationResponse] })
+  @ApiProperty({ type: [FuelStationResponse], description: 'Vide quand fuel=electricite' })
   stations!: FuelStationResponse[];
 
-  @ApiProperty({ description: 'Vrai si d’autres stations dépassaient le plafond de la réponse' })
+  @ApiProperty({
+    type: [ChargingStationResponse],
+    description: 'Bornes de recharge — rempli seulement quand fuel=electricite',
+  })
+  chargingStations!: ChargingStationResponse[];
+
+  @ApiProperty({
+    description: 'Vrai si d’autres stations dépassaient le plafond de la réponse',
+  })
   truncated!: boolean;
 
   @ApiProperty({
     type: [BrandCountResponse],
     description:
-      'Enseignes présentes dans le rayon (carburant appliqué, enseigne non), par ordre alphabétique',
+      'Enseignes présentes dans le rayon (carburant et puissance appliqués, enseigne non), par ordre alphabétique',
   })
   brands!: BrandCountResponse[];
 
-  @ApiProperty({ type: String, nullable: true, description: 'Dernier import du flux officiel' })
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description: 'Dernier import du flux officiel (de la base IRVE pour l’électricité)',
+  })
   lastImportAt!: string | null;
 
   @ApiProperty({ example: 72, description: 'Seuil au-delà duquel un prix est signalé ancien' })

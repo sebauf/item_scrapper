@@ -1,7 +1,13 @@
 import { UserId } from 'src/shared/domain/user-id';
 import { InvalidStationSearch } from '../../domain/fuel.errors';
 import { STALE_AFTER_HOURS } from '../../domain/freshness-policy';
-import { aFuelPrice, aFuelStation, FakeFuelStationReadModel } from '../../testing/fakes';
+import {
+  aChargingStation,
+  aFuelPrice,
+  aFuelStation,
+  FakeChargingStationReadModel,
+  FakeFuelStationReadModel,
+} from '../../testing/fakes';
 import { InMemoryFavoriteStationRepository } from '../../testing/in-memory-favorite-station.repository';
 import { SearchFuelStationsQuery } from './search-fuel-stations.query';
 
@@ -14,7 +20,7 @@ describe('SearchFuelStationsQuery', () => {
   it('transmet une recherche validée au read model', async () => {
     const readModel = new FakeFuelStationReadModel();
 
-    await new SearchFuelStationsQuery(readModel, new InMemoryFavoriteStationRepository()).execute(alice, { ...lyon, fuel: 'e10' }, now);
+    await new SearchFuelStationsQuery(readModel, new InMemoryFavoriteStationRepository(), new FakeChargingStationReadModel()).execute(alice, { ...lyon, fuel: 'e10' }, now);
 
     expect(readModel.calls[0]).toMatchObject({ latitude: 45.7578, fuel: 'e10', sort: 'distance' });
   });
@@ -22,7 +28,7 @@ describe('SearchFuelStationsQuery', () => {
   it('refuse une recherche invalide sans appeler le read model', async () => {
     const readModel = new FakeFuelStationReadModel();
 
-    await expect(new SearchFuelStationsQuery(readModel, new InMemoryFavoriteStationRepository()).execute(alice, { lat: '45' }, now)).rejects.toThrow(
+    await expect(new SearchFuelStationsQuery(readModel, new InMemoryFavoriteStationRepository(), new FakeChargingStationReadModel()).execute(alice, { lat: '45' }, now)).rejects.toThrow(
       InvalidStationSearch,
     );
     expect(readModel.calls).toHaveLength(0);
@@ -50,7 +56,7 @@ describe('SearchFuelStationsQuery', () => {
       lastImportAt: new Date('2026-10-26T10:00:00.000Z'),
     });
 
-    const result = await new SearchFuelStationsQuery(readModel, new InMemoryFavoriteStationRepository()).execute(alice, lyon, now);
+    const result = await new SearchFuelStationsQuery(readModel, new InMemoryFavoriteStationRepository(), new FakeChargingStationReadModel()).execute(alice, lyon, now);
 
     expect(result.truncated).toBe(true);
     expect(result.lastImportAt).toBe('2026-10-26T10:00:00.000Z');
@@ -77,7 +83,7 @@ describe('SearchFuelStationsQuery', () => {
   });
 
   it('une base vide donne une liste vide, pas une erreur', async () => {
-    const result = await new SearchFuelStationsQuery(new FakeFuelStationReadModel(), new InMemoryFavoriteStationRepository()).execute(alice, lyon,
+    const result = await new SearchFuelStationsQuery(new FakeFuelStationReadModel(), new InMemoryFavoriteStationRepository(), new FakeChargingStationReadModel()).execute(alice, lyon,
       now,
     );
 
@@ -96,7 +102,7 @@ describe('SearchFuelStationsQuery', () => {
       lastImportAt: null,
     });
 
-    const result = await new SearchFuelStationsQuery(readModel, new InMemoryFavoriteStationRepository()).execute(alice, { ...lyon, brand: 'TotalEnergies' },
+    const result = await new SearchFuelStationsQuery(readModel, new InMemoryFavoriteStationRepository(), new FakeChargingStationReadModel()).execute(alice, { ...lyon, brand: 'TotalEnergies' },
       now,
     );
 
@@ -113,11 +119,55 @@ describe('SearchFuelStationsQuery', () => {
     });
     const favorites = new InMemoryFavoriteStationRepository({ '2': new Date() });
 
-    const result = await new SearchFuelStationsQuery(readModel, favorites).execute(alice, lyon, now);
+    const result = await new SearchFuelStationsQuery(readModel, favorites, new FakeChargingStationReadModel()).execute(alice, lyon, now);
 
     expect(result.stations.map((s) => [s.id, s.isFavorite])).toEqual([
       ['1', false],
       ['2', true],
     ]);
   });
+
+  describe('électricité', () => {
+    it('cherche les bornes de recharge, pas les stations-service', async () => {
+      const stations = new FakeFuelStationReadModel();
+      const chargingStations = new FakeChargingStationReadModel({
+        chargingStations: [aChargingStation()],
+        truncated: true,
+        brands: [{ brand: 'Tesla', stationCount: 12 }],
+        lastImportAt: new Date('2026-12-08T05:14:00.000Z'),
+      });
+
+      const result = await new SearchFuelStationsQuery(
+        stations,
+        new InMemoryFavoriteStationRepository(),
+        chargingStations,
+      ).execute(alice, { ...lyon, fuel: 'electricite', minPowerKw: '150', sort: 'price' }, now);
+
+      expect(stations.calls).toHaveLength(0);
+      expect(chargingStations.calls[0]).toMatchObject({ fuel: 'electricite', minPowerKw: 150, sort: 'price' });
+      expect(result).toMatchObject({
+        stations: [],
+        truncated: true,
+        brands: [{ brand: 'Tesla', stationCount: 12 }],
+        lastImportAt: '2026-12-08T05:14:00.000Z',
+      });
+      expect(result.chargingStations).toEqual([
+        { ...aChargingStation(), updatedAt: '2026-11-06T00:00:00.000Z' },
+      ]);
+    });
+
+    it('une recherche de carburant ne lit pas les bornes', async () => {
+      const chargingStations = new FakeChargingStationReadModel();
+
+      const result = await new SearchFuelStationsQuery(
+        new FakeFuelStationReadModel(),
+        new InMemoryFavoriteStationRepository(),
+        chargingStations,
+      ).execute(alice, { ...lyon, fuel: 'gazole' }, now);
+
+      expect(chargingStations.calls).toHaveLength(0);
+      expect(result.chargingStations).toEqual([]);
+    });
+  });
 });
+

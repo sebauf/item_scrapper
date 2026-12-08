@@ -1,4 +1,9 @@
 import {
+  ChargingStationReadModel,
+  ChargingStationRow,
+  NearbyChargingStations,
+} from '../application/ports/charging-station.read-model';
+import {
   FuelPriceRow,
   FuelStationReadModel,
   FuelStationRow,
@@ -98,5 +103,71 @@ export class FakeRestockForecastReadModel extends RestockForecastReadModel {
 
   findForStations(stationIds: string[]): Promise<RestockForecastRow[]> {
     return Promise.resolve(this.rows.filter((row) => stationIds.includes(row.stationId)));
+  }
+}
+
+/**
+ * Un Superchargeur : 24 points de 250 kW au tarif QualiCharge (frais
+ * d'occupation compris), plus 2 points de 22 kW au prix lu dans le texte IRVE.
+ */
+export function aChargingStation(overrides: Partial<ChargingStationRow> = {}): ChargingStationRow {
+  return {
+    id: 'FRTSLP29532',
+    name: 'Bailly-Romainvilliers, France',
+    brand: 'Tesla',
+    operator: 'Tesla',
+    address: 'Avenue Johannes Gutenberg',
+    latitude: 48.83665,
+    longitude: 2.80001,
+    distanceKm: 2.5,
+    pointCount: 26,
+    maxPowerKw: 250,
+    minPricePerKwh: 0.39,
+    updatedAt: new Date('2026-11-06T00:00:00.000Z'),
+    offers: [
+      {
+        count: 24,
+        powerKw: 250,
+        connectors: ['ccs'],
+        free: false,
+        pricePerKwh: 0.52,
+        priceSource: 'qualicharge',
+        fees: [{ kind: 'parking', price: 30, afterMinutes: 5 }],
+        tariffText: null,
+        tariffUrl: null,
+      },
+      {
+        count: 2,
+        powerKw: 22,
+        connectors: ['type2'],
+        free: false,
+        pricePerKwh: 0.39,
+        priceSource: 'irve',
+        fees: [],
+        tariffText: '0,39€ / kWh',
+        tariffUrl: null,
+      },
+    ],
+    ...overrides,
+  };
+}
+
+export const EMPTY_CHARGING_STATIONS: NearbyChargingStations = {
+  chargingStations: [],
+  truncated: false,
+  brands: [],
+  lastImportAt: null,
+};
+
+export class FakeChargingStationReadModel extends ChargingStationReadModel {
+  readonly calls: StationSearch[] = [];
+
+  constructor(private readonly result: NearbyChargingStations = EMPTY_CHARGING_STATIONS) {
+    super();
+  }
+
+  findNear(search: StationSearch): Promise<NearbyChargingStations> {
+    this.calls.push(search);
+    return Promise.resolve(this.result);
   }
 }

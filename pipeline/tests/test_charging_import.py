@@ -90,8 +90,8 @@ def test_ramene_l_enseigne_a_son_reseau(raw, expected):
     assert normalize_network(raw) == expected
 
 
-@pytest.mark.parametrize("raw", [None, "", "  "])
-def test_enseigne_vide(raw):
+@pytest.mark.parametrize("raw", [None, "", "  ", "1221", "465 - 2"])
+def test_enseigne_vide_ou_sans_lettre(raw):
     assert normalize_network(raw) is None
 
 
