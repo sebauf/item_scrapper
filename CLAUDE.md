@@ -45,6 +45,7 @@ Cloud sessions get it from the clone; `.gitignore` lets through only
   containing `#nogrill`, or with `CLAUDE_NO_GRILL=1` in the environment (set
   it on an environment that serves unattended sessions — scheduled tasks —
   where nobody would answer). Never blocks a prompt: any error → no output.
+  The instruction also says **how** to ask (see the grilling rule below).
 
 ### Skills (`.claude/skills/`)
 
@@ -56,6 +57,12 @@ folder.
   shared understanding, facts looked up by the agent, decisions left to the
   user. `grill-me` is `disable-model-invocation` (human-only, `/grill-me`)
   and only delegates to `grilling`, which is what the hook asks for.
+  **Repo rule, whoever starts it (hook or `/grill-me`)**: every round is asked
+  through the `AskUserQuestion` tool, never as free text — at most 4
+  questions per call (split a longer round), 2–4 options each, the
+  recommended one first with « (Recommandé) », each question self-contained
+  (the user may see only the question dialog). The skill itself stays
+  unmodified (third-party copy), so the rule lives here and in the hook.
 - `domain-driven-design` (wondelai/skills) — strategic and tactical modelling
   after Evans: ubiquitous language, bounded contexts, aggregates, events.
 - `clean-ddd-hexagonal` (ccheney/robust-skills) — layers, dependency
