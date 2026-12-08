@@ -46,6 +46,11 @@ export interface FuelStationSearchResult {
   lastImportAt: string | null;
   /** Seuil appliqué pour `isStale`, pour que l'écran puisse l'expliquer. */
   staleAfterHours: number;
+  /**
+   * Bornes seulement : instant auquel les tarifs qui changent selon l'heure
+   * ont été lus (celui de la requête) — null pour les carburants.
+   */
+  priceAt: string | null;
 }
 
 /**
@@ -59,7 +64,8 @@ export interface FuelStationSearchResult {
  * lecture pure de `fuel_stations`.
  *
  * `now` est un paramètre plutôt qu'un `new Date()` enfoui : c'est ce qui rend
- * la politique de fraîcheur testable sans horloge truquée.
+ * la politique de fraîcheur, et l'heure à laquelle on lit les tarifs des
+ * bornes, testables sans horloge truquée.
  */
 @Injectable()
 export class SearchFuelStationsQuery {
@@ -75,7 +81,7 @@ export class SearchFuelStationsQuery {
     now: Date = new Date(),
   ): Promise<FuelStationSearchResult> {
     const search = StationSearch.create(raw);
-    if (search.isElectricity) return this.searchChargingStations(search);
+    if (search.isElectricity) return this.searchChargingStations(search, now);
 
     const [{ stations, truncated, brands, lastImportAt }, favorites] = await Promise.all([
       this.readModel.findNear(search),
@@ -90,12 +96,16 @@ export class SearchFuelStationsQuery {
       brands,
       lastImportAt: lastImportAt?.toISOString() ?? null,
       staleAfterHours: STALE_AFTER_HOURS,
+      priceAt: null,
     };
   }
 
-  private async searchChargingStations(search: StationSearch): Promise<FuelStationSearchResult> {
+  private async searchChargingStations(
+    search: StationSearch,
+    now: Date,
+  ): Promise<FuelStationSearchResult> {
     const { chargingStations, truncated, brands, lastImportAt } =
-      await this.chargingStations.findNear(search);
+      await this.chargingStations.findNear({ search, priceAt: now });
     return {
       stations: [],
       chargingStations: chargingStations.map((station) => ({
@@ -106,6 +116,7 @@ export class SearchFuelStationsQuery {
       brands,
       lastImportAt: lastImportAt?.toISOString() ?? null,
       staleAfterHours: STALE_AFTER_HOURS,
+      priceAt: now.toISOString(),
     };
   }
 }

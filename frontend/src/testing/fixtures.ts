@@ -1,4 +1,5 @@
 import type {
+  ChargeFee,
   ChargeOffer,
   ChargingStation,
   FavoriteFuel,
@@ -78,11 +79,18 @@ export function aChargeOffer(overrides: Partial<ChargeOffer> = {}): ChargeOffer 
     free: false,
     pricePerKwh: 0.59,
     priceSource: 'qualicharge',
+    pricePerKwhRange: null,
     fees: [],
+    feesVaryByHour: false,
     tariffText: null,
     tariffUrl: null,
     ...overrides,
   };
+}
+
+/** Frais de recharge, champs facultatifs à null. */
+export function aChargeFee(overrides: Partial<ChargeFee> & Pick<ChargeFee, 'kind' | 'price'>): ChargeFee {
+  return { afterMinutes: null, untilMinutes: null, minBatteryPercent: null, minOccupancyPercent: null, ...overrides };
 }
 
 export function aChargingStation(overrides: Partial<ChargingStation> = {}): ChargingStation {

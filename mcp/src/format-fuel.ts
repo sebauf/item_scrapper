@@ -157,18 +157,39 @@ function amount(value: number): string {
   return String(Number(value.toFixed(3)));
 }
 
-/** Le backend donne les frais horaires par heure ; les opérateurs les affichent à la minute. */
+/**
+ * Le backend donne les frais horaires par heure ; les opérateurs les affichent
+ * à la minute. La congestion ne s'applique que station saturée et batterie
+ * assez pleine — et aucune source ne dit si la station l'est en ce moment.
+ */
 export function formatChargeFee(fee: ChargeFee): string {
   if (fee.kind === 'flat') return `+ ${amount(fee.price)} € par recharge`;
-  const what = fee.kind === 'time' ? 'de charge' : 'd’occupation';
-  const after = fee.afterMinutes ? ` après ${fee.afterMinutes} min` : '';
-  return `+ ${amount(fee.price / 60)} €/min ${what}${after}`;
+  return `+ ${amount(fee.price / 60)} €/min ${feeCondition(fee)}${feeWindow(fee)}`;
+}
+
+function feeCondition(fee: ChargeFee): string {
+  if (fee.kind === 'time') return 'de charge';
+  if (fee.kind === 'parking') return 'd’occupation';
+  const conditions = [
+    `station saturée${fee.minOccupancyPercent !== null ? ` (≥ ${fee.minOccupancyPercent} %)` : ''}`,
+    ...(fee.minBatteryPercent !== null ? [`batterie ≥ ${fee.minBatteryPercent} %`] : []),
+  ];
+  return `si ${conditions.join(' et ')}`;
+}
+
+function feeWindow(fee: ChargeFee): string {
+  const { afterMinutes: after, untilMinutes: until } = fee;
+  if (after && until) return ` de ${after} à ${until} min`;
+  if (until) return ` les ${until} premières min`;
+  return after ? ` après ${after} min` : '';
 }
 
 /**
  * « 4 × 150 kW (Combo CCS) : 0.59 €/kWh TTC (déclaré) + 0.1 €/min d’occupation
  * après 45 min ». La provenance du prix est dite : un prix lu dans le texte
- * libre de l'aménageur est « à vérifier ».
+ * libre de l'aménageur est « à vérifier ». Prix et frais sont ceux de l'heure
+ * de la recherche (cf. l'en-tête) ; un prix qui change selon l'heure donne sa
+ * fourchette de la semaine.
  */
 export function formatChargeOffer(offer: ChargeOffer): string {
   const power = offer.powerKw === null ? 'puissance inconnue' : `${amount(offer.powerKw)} kW`;
@@ -181,8 +202,14 @@ export function formatChargeOffer(offer: ChargeOffer): string {
   else {
     const source = offer.priceSource === 'qualicharge' ? 'déclaré par l’opérateur' : 'lu dans le tarif publié, à vérifier';
     price = `${amount(offer.pricePerKwh)} €/kWh TTC (${source})`;
+    const range = offer.pricePerKwhRange;
+    if (range !== null) price += `, de ${amount(range.min)} à ${amount(range.max)} €/kWh selon l’heure`;
   }
-  return [`${head} : ${price}`, ...offer.fees.map(formatChargeFee)].join(' ');
+  return [
+    `${head} : ${price}`,
+    ...offer.fees.map(formatChargeFee),
+    ...(offer.feesVaryByHour ? ['(frais variables selon l’heure)'] : []),
+  ].join(' ');
 }
 
 /**
@@ -217,6 +244,8 @@ function formatChargingStationSearch(result: FuelStationSearchResult, display: F
     `Dernier import de la base IRVE : ${formatParisDateTime(result.lastImportAt)} (heure de Paris). ` +
       'Prix de l’énergie TTC au kWh, hors abonnement ; les frais de temps ou de stationnement sont ' +
       'donnés à part. Points identiques regroupés (« 4 × 150 kW »).',
+    `Prix et frais à l’heure de la recherche : ${formatParisDateTime(result.priceAt)} (heure de Paris) — ` +
+      'certains tarifs changent selon l’heure, leur fourchette est donnée.',
   ];
   if (result.brands.length > 0) {
     header.push(

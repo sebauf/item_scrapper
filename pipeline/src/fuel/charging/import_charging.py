@@ -14,8 +14,9 @@ Dans cet ordre :
    `TruncatedFeedError` et ne supprime rien. Les lots déjà écrits restent (ce
    sont des données fraîches) ; ce que le garde-fou protège, c'est la
    suppression, seule étape destructrice ;
-4. journaliser la couverture des prix, par source et par palier de puissance :
-   la seule mesure de ce que vaut le registre QualiCharge en production.
+4. journaliser la couverture des prix, par source et par palier de puissance,
+   et la part des tarifs qui changent selon l'heure : la seule mesure de ce
+   que vaut le registre QualiCharge en production.
 """
 from collections import Counter
 from collections.abc import Iterable
@@ -29,7 +30,7 @@ from pymongo.database import Database
 from src.clock import naive_utc_now
 from src.database import open_database
 from src.fuel.charging.irve import PRICE_SOURCE_QUALICHARGE, parse_charge_point, stream_rows
-from src.fuel.charging.ocpi import Fee, TariffSummary
+from src.fuel.charging.ocpi import Fee, TariffPeriod, TariffSummary
 from src.fuel.charging.qualicharge import fetch_tariffs
 from src.fuel.import_stations import MIN_KEPT_RATIO, TruncatedFeedError
 
@@ -49,6 +50,8 @@ class ImportReport:
     by_source: Counter = field(default_factory=Counter)
     priced_by_tier: Counter = field(default_factory=Counter)
     total_by_tier: Counter = field(default_factory=Counter)
+    hourly_tariffs: int = 0
+    hourly_prices: int = 0
 
     def count(self, doc: dict) -> None:
         self.imported += 1
@@ -57,6 +60,10 @@ class ImportReport:
         self.total_by_tier[tier] += 1
         if doc["pricePerKwh"] is not None:
             self.priced_by_tier[tier] += 1
+        if doc["tariffHours"] is not None:
+            self.hourly_tariffs += 1
+        if doc["pricePerKwhRange"] is not None:
+            self.hourly_prices += 1
 
     def lines(self) -> list[str]:
         lines = [f"charging_stations: {self.imported} points de charge importés ({self.rows} lignes lues)"]
@@ -66,6 +73,10 @@ class ImportReport:
             total = self.total_by_tier[tier]
             if total:
                 lines.append(f"  {tier}: {self.priced_by_tier[tier]}/{total} avec prix ({_pct(self.priced_by_tier[tier], total)})")
+        lines.append(
+            f"  tarif selon l'heure: {self.hourly_tariffs} ({_pct(self.hourly_tariffs, self.imported)}),"
+            f" dont prix au kWh variable: {self.hourly_prices}"
+        )
         return lines
 
 
@@ -125,16 +136,26 @@ def known_tariffs(collection: Collection) -> dict[str, TariffSummary]:
     """Tarifs QualiCharge déjà en base, au format de `fetch_tariffs`. Les frais
     ne viennent que de QualiCharge : un point qui en a en avait un tarif."""
     docs = collection.find(
-        {"$or": [{"priceSource": PRICE_SOURCE_QUALICHARGE}, {"fees.0": {"$exists": True}}]},
-        {"pricePerKwh": 1, "priceSource": 1, "fees": 1},
+        {
+            "$or": [
+                {"priceSource": PRICE_SOURCE_QUALICHARGE},
+                {"fees.0": {"$exists": True}},
+                {"tariffHours.0": {"$exists": True}},
+            ]
+        },
+        {"pricePerKwh": 1, "priceSource": 1, "fees": 1, "tariffPeriods": 1, "tariffHours": 1},
     )
-    return {
-        doc["_id"]: TariffSummary(
-            price_per_kwh=doc.get("pricePerKwh") if doc.get("priceSource") == PRICE_SOURCE_QUALICHARGE else None,
-            fees=tuple(Fee(kind=f["kind"], price=f["price"], after_minutes=f.get("afterMinutes")) for f in doc.get("fees") or []),
-        )
-        for doc in docs
-    }
+    return {doc["_id"]: _known_tariff(doc) for doc in docs}
+
+
+def _known_tariff(doc: dict) -> TariffSummary:
+    hours = tuple(doc.get("tariffHours") or ())
+    return TariffSummary(
+        price_per_kwh=doc.get("pricePerKwh") if doc.get("priceSource") == PRICE_SOURCE_QUALICHARGE else None,
+        fees=tuple(Fee.from_document(fee) for fee in doc.get("fees") or []),
+        periods=tuple(TariffPeriod.from_document(p) for p in doc.get("tariffPeriods") or []) if hours else (),
+        hours=hours,
+    )
 
 
 def main() -> None:

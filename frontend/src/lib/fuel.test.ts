@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { aChargeOffer, aChargingStation, aFavoriteFuel, aFuelPrice, aFuelStation } from '@/testing/fixtures';
+import { aChargeFee, aChargeOffer, aChargingStation, aFavoriteFuel, aFuelPrice, aFuelStation } from '@/testing/fixtures';
 import {
   brandOptions,
   buildFuelApiQuery,
@@ -18,6 +18,7 @@ import {
   googleMapsUrl,
   latestComputedAt,
   offerPriceLabel,
+  offerPriceRangeLabel,
   offerSummary,
   outlookSentence,
   restockSentence,
@@ -363,11 +364,46 @@ describe('bornes de recharge', () => {
   });
 
   it('donne les frais horaires à la minute, comme les opérateurs', () => {
-    expect(plain(formatFee({ kind: 'parking', price: 6, afterMinutes: 45 }))).toBe(
-      '+ 0,10 €/min d’occupation après 45 min',
+    expect(plain(formatFee(aChargeFee({ kind: 'parking', price: 6, afterMinutes: 45 })))).toBe(
+      '+ 0,10 €/min d’occupation, après 45 min',
     );
-    expect(plain(formatFee({ kind: 'time', price: 1.5, afterMinutes: null }))).toBe('+ 0,025 €/min de charge');
-    expect(plain(formatFee({ kind: 'flat', price: 1, afterMinutes: null }))).toBe('+ 1,00 € par recharge');
+    expect(plain(formatFee(aChargeFee({ kind: 'time', price: 1.5 })))).toBe('+ 0,025 €/min de charge');
+    expect(plain(formatFee(aChargeFee({ kind: 'flat', price: 1 })))).toBe('+ 1,00 € par recharge');
+  });
+
+  it('borne un frais dans la durée de la session', () => {
+    expect(plain(formatFee(aChargeFee({ kind: 'parking', price: 4, afterMinutes: 10, untilMinutes: 40 })))).toBe(
+      '+ 0,067 €/min d’occupation, de 10 à 40 min',
+    );
+    expect(plain(formatFee(aChargeFee({ kind: 'parking', price: 14.4, untilMinutes: 250 })))).toBe(
+      '+ 0,24 €/min d’occupation, les 250 premières min',
+    );
+  });
+
+  it('dit les conditions d’un frais de congestion', () => {
+    const congestion = aChargeFee({
+      kind: 'congestion',
+      price: 30,
+      afterMinutes: 5,
+      minBatteryPercent: 80,
+      minOccupancyPercent: 85,
+    });
+    expect(plain(formatFee(congestion))).toBe(
+      '+ 0,50 €/min si station saturée (≥ 85 %) et batterie ≥ 80 %, après 5 min',
+    );
+    expect(plain(formatFee({ ...congestion, minBatteryPercent: null, minOccupancyPercent: null }))).toBe(
+      '+ 0,50 €/min si station saturée, après 5 min',
+    );
+  });
+
+  it('dit l’heure d’un prix qui change selon l’heure, et sa fourchette', () => {
+    const hourly = aChargeOffer({ pricePerKwh: 0.22, pricePerKwhRange: { min: 0.22, max: 0.53 } });
+    // 23 h 30 UTC le 7 décembre = 0 h 30 à Paris le 8.
+    expect(plain(offerPriceLabel(hourly, '2026-12-07T23:30:00.000Z'))).toBe('0,22 €/kWh à 0 h');
+    expect(plain(offerPriceLabel(hourly, '2026-12-08T13:05:00.000Z'))).toBe('0,22 €/kWh à 14 h');
+    expect(plain(offerPriceLabel(aChargeOffer(), '2026-12-08T13:05:00.000Z'))).toBe('0,59 €/kWh');
+    expect(plain(offerPriceRangeLabel(hourly) ?? '')).toBe('0,22–0,53 €/kWh selon l’heure');
+    expect(offerPriceRangeLabel(aChargeOffer())).toBeNull();
   });
 
   it('dit gratuit, prix ou « non communiqué »', () => {

@@ -629,22 +629,43 @@ export interface components {
             /** @description Station favorite — surveillée par l’alerte de réapprovisionnement */
             isFavorite: boolean;
         };
+        PriceRangeResponse: {
+            /** @example 0.22 */
+            min: number;
+            /** @example 0.53 */
+            max: number;
+        };
         ChargeFeeResponse: {
             /**
-             * @description time = par heure de charge, parking = par heure d’occupation, flat = par session
+             * @description time = par heure de charge, parking = par heure d’occupation, flat = par session, congestion = par heure quand la station est saturée (seuils minBatteryPercent / minOccupancyPercent)
              * @enum {string}
              */
-            kind: "time" | "parking" | "flat";
+            kind: "time" | "parking" | "flat" | "congestion";
             /**
-             * @description TTC : € par heure (time, parking) ou € par session (flat)
+             * @description TTC : € par heure (time, parking, congestion) ou € par session (flat)
              * @example 6
              */
             price: number;
             /**
-             * @description Durée de charge à partir de laquelle il s’applique — null : dès le départ
+             * @description Durée de session à partir de laquelle il s’applique — null : dès le départ
              * @example 45
              */
             afterMinutes: number | null;
+            /**
+             * @description Durée de session à partir de laquelle il cesse — null : jusqu’au bout
+             * @example 40
+             */
+            untilMinutes: number | null;
+            /**
+             * @description Congestion : seulement si la batterie dépasse ce pourcentage
+             * @example 80
+             */
+            minBatteryPercent: number | null;
+            /**
+             * @description Congestion : seulement si la station est occupée au moins à ce pourcentage
+             * @example 85
+             */
+            minOccupancyPercent: number | null;
         };
         ChargeOfferResponse: {
             /**
@@ -666,7 +687,7 @@ export interface components {
             /** @description Recharge déclarée gratuite (prix au kWh alors 0) */
             free: boolean;
             /**
-             * @description Prix de l’énergie TTC au kWh, sans abonnement (le plus élevé s’il varie) — null si inconnu
+             * @description Prix de l’énergie TTC au kWh, sans abonnement, à l’heure priceAt de la réponse — null si inconnu
              * @example 0.59
              */
             pricePerKwh: number | null;
@@ -675,8 +696,12 @@ export interface components {
              * @enum {string|null}
              */
             priceSource: "qualicharge" | "irve" | null;
-            /** @description Frais hors énergie, hors tri (tarif QualiCharge seulement) */
+            /** @description Prix au kWh le plus bas et le plus haut de la semaine — null s’il ne varie pas */
+            pricePerKwhRange: components["schemas"]["PriceRangeResponse"] | null;
+            /** @description Frais hors énergie à l’heure priceAt, hors tri (tarif QualiCharge seulement) */
             fees: components["schemas"]["ChargeFeeResponse"][];
+            /** @description Les frais ne sont pas les mêmes à toute heure de la semaine */
+            feesVaryByHour: boolean;
             /** @description Texte du tarif de la base IRVE, filtré et tronqué */
             tariffText: string | null;
             /** @description Grille tarifaire de l’opérateur */
@@ -716,7 +741,7 @@ export interface components {
             /** @example 250 */
             maxPowerKw: number | null;
             /**
-             * @description Prix au kWh de l’offre la moins chère — celui que trie sort=price
+             * @description Prix au kWh de l’offre la moins chère à l’heure priceAt — celui que trie sort=price
              * @example 0.52
              */
             minPricePerKwh: number | null;
@@ -753,6 +778,8 @@ export interface components {
              * @example 72
              */
             staleAfterHours: number;
+            /** @description fuel=electricite : instant (ISO 8601) auquel les tarifs qui changent selon l’heure ont été lus, en heure de Paris — null pour les carburants */
+            priceAt: string | null;
         };
         FuelAlertStatusResponse: {
             /** @description Vrai si l’alerte de réapprovisionnement part pour cet utilisateur */

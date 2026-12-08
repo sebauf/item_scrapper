@@ -105,20 +105,57 @@ export class BrandCountResponse {
 export class ChargeFeeResponse {
   @ApiProperty({
     enum: CHARGE_FEE_KINDS,
-    description: 'time = par heure de charge, parking = par heure d’occupation, flat = par session',
+    description:
+      'time = par heure de charge, parking = par heure d’occupation, flat = par session, ' +
+      'congestion = par heure quand la station est saturée (seuils minBatteryPercent / minOccupancyPercent)',
   })
   kind!: string;
 
-  @ApiProperty({ example: 6, description: 'TTC : € par heure (time, parking) ou € par session (flat)' })
+  @ApiProperty({
+    example: 6,
+    description: 'TTC : € par heure (time, parking, congestion) ou € par session (flat)',
+  })
   price!: number;
 
   @ApiProperty({
     type: Number,
     nullable: true,
     example: 45,
-    description: 'Durée de charge à partir de laquelle il s’applique — null : dès le départ',
+    description: 'Durée de session à partir de laquelle il s’applique — null : dès le départ',
   })
   afterMinutes!: number | null;
+
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    example: 40,
+    description: 'Durée de session à partir de laquelle il cesse — null : jusqu’au bout',
+  })
+  untilMinutes!: number | null;
+
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    example: 80,
+    description: 'Congestion : seulement si la batterie dépasse ce pourcentage',
+  })
+  minBatteryPercent!: number | null;
+
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    example: 85,
+    description: 'Congestion : seulement si la station est occupée au moins à ce pourcentage',
+  })
+  minOccupancyPercent!: number | null;
+}
+
+export class PriceRangeResponse {
+  @ApiProperty({ example: 0.22 })
+  min!: number;
+
+  @ApiProperty({ example: 0.53 })
+  max!: number;
 }
 
 export class ChargeOfferResponse {
@@ -144,7 +181,7 @@ export class ChargeOfferResponse {
     nullable: true,
     example: 0.59,
     description:
-      'Prix de l’énergie TTC au kWh, sans abonnement (le plus élevé s’il varie) — null si inconnu',
+      'Prix de l’énergie TTC au kWh, sans abonnement, à l’heure priceAt de la réponse — null si inconnu',
   })
   pricePerKwh!: number | null;
 
@@ -158,10 +195,20 @@ export class ChargeOfferResponse {
   priceSource!: string | null;
 
   @ApiProperty({
+    type: PriceRangeResponse,
+    nullable: true,
+    description: 'Prix au kWh le plus bas et le plus haut de la semaine — null s’il ne varie pas',
+  })
+  pricePerKwhRange!: PriceRangeResponse | null;
+
+  @ApiProperty({
     type: [ChargeFeeResponse],
-    description: 'Frais hors énergie, hors tri (tarif QualiCharge seulement)',
+    description: 'Frais hors énergie à l’heure priceAt, hors tri (tarif QualiCharge seulement)',
   })
   fees!: ChargeFeeResponse[];
+
+  @ApiProperty({ description: 'Les frais ne sont pas les mêmes à toute heure de la semaine' })
+  feesVaryByHour!: boolean;
 
   @ApiProperty({
     type: String,
@@ -220,7 +267,7 @@ export class ChargingStationResponse {
     type: Number,
     nullable: true,
     example: 0.52,
-    description: 'Prix au kWh de l’offre la moins chère — celui que trie sort=price',
+    description: 'Prix au kWh de l’offre la moins chère à l’heure priceAt — celui que trie sort=price',
   })
   minPricePerKwh!: number | null;
 
@@ -269,6 +316,15 @@ export class FuelStationSearchResponse {
 
   @ApiProperty({ example: 72, description: 'Seuil au-delà duquel un prix est signalé ancien' })
   staleAfterHours!: number;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description:
+      'fuel=electricite : instant (ISO 8601) auquel les tarifs qui changent selon l’heure ont été lus, ' +
+      'en heure de Paris — null pour les carburants',
+  })
+  priceAt!: string | null;
 }
 
 export class FavoriteStationResponse {

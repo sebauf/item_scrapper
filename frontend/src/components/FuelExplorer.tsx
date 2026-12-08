@@ -239,6 +239,7 @@ export function FuelExplorer({ params, result }: FuelExplorerProps) {
             fuel={fuel}
             tierOf={tierOf}
             chargingStations={result.chargingStations}
+            priceAt={result.priceAt}
             selectedId={selectedId}
             onSelect={setSelectedId}
             onMoveEnd={setMapCenter}
@@ -285,6 +286,7 @@ export function FuelExplorer({ params, result }: FuelExplorerProps) {
           {electricity ? (
             <ChargingStationList
               stations={result.chargingStations}
+              priceAt={result.priceAt}
               brand={params.brand}
               minPowerKw={params.minPowerKw}
               tierOf={tierOf}

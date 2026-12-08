@@ -140,13 +140,25 @@ describe('Fuel — API', () => {
           free: false,
           pricePerKwh: 0.52,
           priceSource: 'qualicharge',
-          fees: [{ kind: 'parking', price: 30, afterMinutes: 5 }],
+          pricePerKwhRange: { min: 0.22, max: 0.52 },
+          fees: [
+            {
+              kind: 'congestion',
+              price: 30,
+              afterMinutes: 5,
+              untilMinutes: null,
+              minBatteryPercent: 80,
+              minOccupancyPercent: 85,
+            },
+          ],
+          feesVaryByHour: false,
           tariffText: null,
           tariffUrl: null,
         },
         expect.objectContaining({ count: 2, powerKw: 22, priceSource: 'irve' }),
       ],
     });
+    expect(Date.parse(body.priceAt ?? '')).toBe(chargingStations.priceAts[0].getTime());
     expect(chargingStations.calls[0]).toMatchObject({ minPowerKw: 150, sort: 'price' });
     expect(readModel.calls).toHaveLength(0);
   });

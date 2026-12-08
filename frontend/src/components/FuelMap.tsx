@@ -38,6 +38,8 @@ export interface FuelMapProps {
   tierOf: (price: number) => PriceTier | null;
   /** Bornes de recharge (électricité) : affichées à la place des stations quand il y en a. */
   chargingStations?: ChargingStation[];
+  /** Instant de lecture des tarifs des bornes selon l'heure (réponse du backend). */
+  priceAt?: string | null;
   selectedId: string | null;
   onSelect: (id: string) => void;
   onMoveEnd: (center: { lat: number; lng: number }) => void;
@@ -126,6 +128,7 @@ export default function FuelMap({
   fuel,
   tierOf,
   chargingStations = [],
+  priceAt = null,
   selectedId,
   onSelect,
   onMoveEnd,
@@ -234,7 +237,7 @@ export default function FuelMap({
                 </p>
                 <p>{station.address || 'Adresse inconnue'}</p>
                 <p className="text-xs opacity-70">{formatDistance(station.distanceKm)}</p>
-                <ChargeOffers station={station} />
+                <ChargeOffers station={station} priceAt={priceAt} />
                 <div className="flex gap-3 text-xs">
                   <a
                     href={`https://www.openstreetmap.org/directions?to=${station.latitude},${station.longitude}`}

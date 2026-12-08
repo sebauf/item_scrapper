@@ -13,7 +13,7 @@ from src.fuel.charging import import_charging, qualicharge
 from src.fuel.charging.import_charging import ImportReport, import_charge_points, known_tariffs, power_tier
 from src.fuel.charging.irve import parse_charge_point
 from src.fuel.charging.networks import normalize_network
-from src.fuel.charging.ocpi import Fee, TariffSummary
+from src.fuel.charging.ocpi import Fee, TariffSummary, summarize_tariff
 from src.fuel.charging.qualicharge import parse_tariffs_csv
 from src.fuel.import_stations import TruncatedFeedError
 
@@ -98,6 +98,17 @@ def test_enseigne_vide_ou_sans_lettre(raw):
 # --- Ligne IRVE → document ----------------------------------------------------
 
 
+def fee_doc(kind, price, after=None, until=None, battery=None, occupancy=None):
+    return {
+        "kind": kind,
+        "price": price,
+        "afterMinutes": after,
+        "untilMinutes": until,
+        "minBatteryPercent": battery,
+        "minOccupancyPercent": occupancy,
+    }
+
+
 def test_document_d_un_point_de_charge_au_prix_lu_dans_le_texte():
     doc = parse_charge_point(irve_row(), NOW)
 
@@ -115,6 +126,10 @@ def test_document_d_un_point_de_charge_au_prix_lu_dans_le_texte():
         "pricePerKwh": 0.49,
         "priceSource": "irve",
         "fees": [],
+        "tariffPeriods": None,
+        "tariffHours": None,
+        "pricePerKwhRange": None,
+        "feesVaryByHour": False,
         "tariffText": "HPC 49cts/Kwh",
         "tariffUrl": None,
         "updatedAt": datetime(2026, 3, 5),
@@ -129,7 +144,7 @@ def test_le_tarif_qualicharge_prime_sur_le_texte():
 
     assert doc["pricePerKwh"] == 0.55
     assert doc["priceSource"] == "qualicharge"
-    assert doc["fees"] == [{"kind": "time", "price": 6.0, "afterMinutes": 45}]
+    assert doc["fees"] == [fee_doc("time", 6.0, after=45)]
     assert doc["tariffText"] is None  # le texte contredirait souvent le tarif déclaré
 
 
@@ -139,7 +154,69 @@ def test_un_tarif_qualicharge_sans_prix_d_energie_laisse_le_texte_donner_le_prix
     doc = parse_charge_point(irve_row(), NOW, tariff)
 
     assert (doc["pricePerKwh"], doc["priceSource"]) == (0.49, "irve")
-    assert doc["fees"] == [{"kind": "flat", "price": 1.0, "afterMinutes": None}]
+    assert doc["fees"] == [fee_doc("flat", 1.0)]
+
+
+def hourly_tariff():
+    """Tarif réel de forme Tesla : 0,22 € la nuit, 0,53 € de 8 h à 21 h, plus
+    des frais de congestion après 5 minutes gratuites."""
+    return summarize_tariff(
+        {
+            "currency": "EUR",
+            "tax_included": "YES",
+            "elements": [
+                {
+                    "price_components": [{"type": "CONGESTION_TIME", "price": 0.0}],
+                    "restrictions": {"max_duration": 300, "min_vehicle_soc": 80, "min_congestion_threshold": 85},
+                },
+                {
+                    "price_components": [{"type": "CONGESTION_TIME", "price": 30.0}],
+                    "restrictions": {"min_vehicle_soc": 80, "min_congestion_threshold": 85},
+                },
+                {
+                    "price_components": [{"type": "ENERGY", "price": 0.53}],
+                    "restrictions": {"start_time": "08:00", "end_time": "21:00"},
+                },
+                {"price_components": [{"type": "ENERGY", "price": 0.22}]},
+            ],
+        }
+    )
+
+
+def test_tarif_selon_l_heure_ecrit_sa_grille():
+    doc = parse_charge_point(tesla_row(), NOW, hourly_tariff())
+
+    congestion = fee_doc("congestion", 30.0, after=5, battery=80, occupancy=85)
+    assert (doc["pricePerKwh"], doc["priceSource"]) == (0.53, "qualicharge")
+    assert doc["fees"] == [congestion]
+    assert doc["tariffPeriods"] == [
+        {"pricePerKwh": 0.22, "fees": [congestion]},
+        {"pricePerKwh": 0.53, "fees": [congestion]},
+    ]
+    assert len(doc["tariffHours"]) == 168
+    assert doc["tariffHours"][:24] == [0] * 8 + [1] * 13 + [0] * 3
+    assert doc["pricePerKwhRange"] == {"min": 0.22, "max": 0.53}
+    assert doc["feesVaryByHour"] is False
+
+
+def test_import_garde_la_grille_connue_si_le_registre_manque(db):
+    tariffs = {"FRTSLE00032D": hourly_tariff()}
+    import_charge_points(db, [tesla_row()], tariffs=tariffs, now=datetime(2026, 12, 7))
+    first = db["charging_stations"].find_one({"_id": "FRTSLE00032D"})
+
+    import_charge_points(db, [tesla_row()], tariffs=None, now=NOW)
+
+    doc = db["charging_stations"].find_one({"_id": "FRTSLE00032D"})
+    assert known_tariffs(db["charging_stations"]) == tariffs
+    for field in ("pricePerKwh", "fees", "tariffPeriods", "tariffHours", "pricePerKwhRange", "feesVaryByHour"):
+        assert doc[field] == first[field], field
+
+
+def test_rapport_compte_les_tarifs_selon_l_heure():
+    report = ImportReport(rows=1)
+    report.count(parse_charge_point(tesla_row(), NOW, hourly_tariff()))
+
+    assert report.lines()[-1] == "  tarif selon l'heure: 1 (100.0 %), dont prix au kWh variable: 1"
 
 
 def test_sans_aucun_prix():
@@ -270,7 +347,7 @@ def test_import_garde_les_tarifs_qualicharge_connus_si_le_registre_manque(db):
 
     doc = db["charging_stations"].find_one({"_id": "FRTSLE00032D"})
     assert (doc["pricePerKwh"], doc["priceSource"]) == (0.52, "qualicharge")
-    assert doc["fees"] == [{"kind": "time", "price": 6.0, "afterMinutes": 45}]
+    assert doc["fees"] == [fee_doc("time", 6.0, after=45)]
     assert doc["importedAt"] == NOW
 
 
@@ -322,6 +399,7 @@ def test_rapport_de_couverture():
         "  prix sans prix: 1 (50.0 %)",
         "  ≥ 150 kW: 0/1 avec prix (0.0 %)",
         "  50–149 kW: 1/1 avec prix (100.0 %)",
+        "  tarif selon l'heure: 0 (0.0 %), dont prix au kWh variable: 0",
     ]
 
 

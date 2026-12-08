@@ -1,7 +1,7 @@
 import { StationSearch } from '../../domain/station-search';
 import { BrandCount } from './fuel-station.read-model';
 
-export const CHARGE_FEE_KINDS = ['time', 'parking', 'flat'] as const;
+export const CHARGE_FEE_KINDS = ['time', 'parking', 'flat', 'congestion'] as const;
 export type ChargeFeeKind = (typeof CHARGE_FEE_KINDS)[number];
 
 export const PRICE_SOURCES = ['qualicharge', 'irve'] as const;
@@ -13,10 +13,22 @@ export type ConnectorType = (typeof CONNECTOR_TYPES)[number];
 /** Un frais hors énergie, TTC, tel que l'import l'écrit. */
 export interface ChargeFeeRow {
   kind: ChargeFeeKind;
-  /** € par heure (`time`, `parking`) ou € par session (`flat`). */
+  /** € par heure (`time`, `parking`, `congestion`) ou € par session (`flat`). */
   price: number;
-  /** Durée de charge à partir de laquelle il s'applique, null = dès le départ. */
+  /** Durée de session à partir de laquelle il s'applique, null = dès le départ. */
   afterMinutes: number | null;
+  /** Durée de session à partir de laquelle il cesse, null = jusqu'au bout. */
+  untilMinutes: number | null;
+  /** Congestion seulement : batterie au moins à ce pourcentage. */
+  minBatteryPercent: number | null;
+  /** Congestion seulement : station occupée au moins à ce pourcentage. */
+  minOccupancyPercent: number | null;
+}
+
+/** Fourchette du prix au kWh d'un tarif qui change selon l'heure. */
+export interface PriceRange {
+  min: number;
+  max: number;
 }
 
 /**
@@ -31,10 +43,18 @@ export interface ChargeOfferRow {
   powerKw: number | null;
   connectors: ConnectorType[];
   free: boolean;
-  /** Prix de l'énergie TTC, null si aucune source ne le donne. */
+  /**
+   * Prix de l'énergie TTC **à l'heure de la recherche** (cf. tariff-hour.ts),
+   * null si aucune source ne le donne.
+   */
   pricePerKwh: number | null;
   priceSource: PriceSource | null;
+  /** Null si le prix ne change pas selon l'heure. */
+  pricePerKwhRange: PriceRange | null;
+  /** Frais à l'heure de la recherche. */
   fees: ChargeFeeRow[];
+  /** Les frais ne sont pas les mêmes à toute heure de la semaine. */
+  feesVaryByHour: boolean;
   tariffText: string | null;
   tariffUrl: string | null;
 }
@@ -57,7 +77,10 @@ export interface ChargingStationRow {
   pointCount: number;
   /** Plus puissante des offres retenues, null si aucune puissance connue. */
   maxPowerKw: number | null;
-  /** Moins chère des offres retenues, null si aucun prix connu — c'est elle que trie `sort=price`. */
+  /**
+   * Moins chère des offres retenues à l'heure de la recherche, null si aucun
+   * prix connu — c'est elle que trie `sort=price`.
+   */
   minPricePerKwh: number | null;
   /** Dernière mise à jour déclarée par l'aménageur — pas la date de notre import. */
   updatedAt: Date | null;
@@ -75,10 +98,16 @@ export interface NearbyChargingStations {
   lastImportAt: Date | null;
 }
 
+/** Recherche de bornes + l'instant auquel lire les tarifs selon l'heure. */
+export interface ChargingStationQuery {
+  search: StationSearch;
+  priceAt: Date;
+}
+
 /**
  * Port de lecture des bornes de recharge. `charging_stations` (un document par
  * point de charge) est écrite par le pipeline ; le backend ne fait que la lire.
  */
 export abstract class ChargingStationReadModel {
-  abstract findNear(search: StationSearch): Promise<NearbyChargingStations>;
+  abstract findNear(query: ChargingStationQuery): Promise<NearbyChargingStations>;
 }

@@ -22,6 +22,18 @@ const dateTime = new Intl.DateTimeFormat('fr-FR', {
   second: '2-digit',
 });
 
+const hourOfDay = new Intl.DateTimeFormat('fr-FR', {
+  timeZone: DISPLAY_TIME_ZONE,
+  hour: 'numeric',
+  hourCycle: 'h23',
+});
+
+/** « 14 h », heure de Paris (l'heure pleine en cours). */
+export function formatHour(iso: string): string {
+  // `Number` : en fr-FR, l'heure numérique de minuit sort « 00 ».
+  return `${Number(hourOfDay.format(new Date(iso)).replace(/\D/g, ''))} h`;
+}
+
 /** « 05/11/2026 », date de Paris. */
 export function formatDate(iso: string): string {
   return date.format(new Date(iso));

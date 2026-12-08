@@ -76,7 +76,10 @@ d'être importé.
 - **Électricité** (`fuel=electricite`) : les bornes de la base IRVE, points
   identiques regroupés en offres, prix TTC au kWh avec sa provenance (déclaré
   sur QualiCharge, ou lu dans le texte libre de l'aménageur et « à vérifier »),
-  frais à la minute. Sans identifiant affiché : une borne ne se met pas en
+  frais à la minute. Prix et frais sont ceux de l'heure de la recherche
+  (`priceAt`, donnée en heure de Paris dans l'en-tête) ; un tarif qui change
+  selon l'heure donne sa fourchette, les frais de congestion leurs seuils
+  (station saturée, batterie). Sans identifiant affiché : une borne ne se met pas en
   favori, les alertes ne concernent que les carburants.
 - **Heures de Paris** (`format-time.ts`, pour toutes les dates, produits
   compris) : le backend parle UTC, l'utilisateur non. Une prévision est rendue « avant <fin de l'horizon> », jamais comme une
