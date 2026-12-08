@@ -64,6 +64,13 @@ describe('buildFuelStationQueryString', () => {
       '?lat=45.76&lng=4.84&radiusKm=5&fuel=gazole&sort=price&brand=E.Leclerc+%26+Co',
     );
   });
+
+  it('transmet la puissance minimale des bornes', () => {
+    assert.equal(
+      buildFuelStationQueryString({ latitude: 45.76, longitude: 4.84, fuel: 'electricite', minPowerKw: 50 }),
+      '?lat=45.76&lng=4.84&fuel=electricite&minPowerKw=50',
+    );
+  });
 });
 
 describe('BackendClient', () => {

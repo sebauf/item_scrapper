@@ -65,6 +65,15 @@ find_fuel_stations cherche autour de coordonnées GPS — il n'y a pas de
 géocodage, fournis toi-même latitude et longitude. Les identifiants de station
 sont les identifiants officiels (des chiffres).
 
+Avec fuel=electricite, find_fuel_stations renvoie les stations de recharge de
+la base nationale IRVE (data.gouv.fr, Licence Ouverte, importée chaque jour) au
+lieu des stations-service : points de charge identiques regroupés, puissance,
+prises et prix TTC au kWh hors abonnement — déclaré par l'opérateur
+(QualiCharge), ou lu dans le tarif qu'il publie et alors à vérifier, ou non
+communiqué. minPowerKw filtre la puissance (50 = charge rapide). Les frais de
+temps ou de stationnement s'ajoutent au prix au kWh. Une borne ne peut pas être
+mise en favori : les favoris et leurs alertes ne concernent que les carburants.
+
 Les stations favorites sont personnelles. list_favorite_stations donne, pour
 chaque carburant, une prévision à 24 h issue de modèles entraînés sur
 l'historique officiel : risque qu'une rupture commence (carburant disponible)

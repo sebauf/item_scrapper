@@ -25,6 +25,9 @@ export type FuelCode = Schemas['FuelPriceResponse']['code'];
 export type FuelPrice = Schemas['FuelPriceResponse'];
 export type FuelStation = Schemas['FuelStationResponse'];
 export type FuelStationSearchResult = Schemas['FuelStationSearchResponse'];
+export type ChargingStation = Schemas['ChargingStationResponse'];
+export type ChargeOffer = Schemas['ChargeOfferResponse'];
+export type ChargeFee = Schemas['ChargeFeeResponse'];
 export type FavoriteFuel = Schemas['FavoriteFuelResponse'];
 export type FavoriteStationDetails = Schemas['FavoriteStationDetailsResponse'];
 export type FavoriteStationDetailsList = Schemas['FavoriteStationDetailsListResponse'];
@@ -36,6 +39,8 @@ type QueryOf<Operation extends keyof operations> = NonNullable<
 >;
 export type ProductSort = NonNullable<QueryOf<'KeywordProductsController_search'>['sort']>;
 export type FuelStationSort = NonNullable<QueryOf<'FuelStationController_search'>['sort']>;
+/** Carburants **et** électricité : ce que `fuel` accepte dans une recherche de stations. */
+export type EnergyCode = NonNullable<QueryOf<'FuelStationController_search'>['fuel']>;
 
 /** Filtres de `/keywords/{keyword}/products`, déjà normalisés par l'outil MCP. */
 export interface ProductSearchParams {
@@ -52,9 +57,11 @@ export interface FuelStationSearchParams {
   latitude: number;
   longitude: number;
   radiusKm?: number;
-  fuel?: FuelCode;
+  fuel?: EnergyCode;
   sort?: FuelStationSort;
   brand?: string;
+  /** Puissance minimale des bornes (kW) ; le backend l'exige avec fuel=electricite. */
+  minPowerKw?: number;
 }
 
 export class BackendError extends Error {
@@ -267,5 +274,6 @@ export function buildFuelStationQueryString(params: FuelStationSearchParams): st
   if (params.fuel) query.set('fuel', params.fuel);
   if (params.sort) query.set('sort', params.sort);
   if (params.brand) query.set('brand', params.brand);
+  if (params.minPowerKw !== undefined) query.set('minPowerKw', String(params.minPowerKw));
   return `?${query.toString()}`;
 }

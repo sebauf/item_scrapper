@@ -7,6 +7,7 @@ import { createMcpServer } from './server.js';
 import {
   aDashboard,
   aFavoriteStationDetailsList,
+  aChargingStation,
   aFuelStationSearch,
   aProductDetail,
   aScoredProduct,
@@ -266,6 +267,26 @@ describe('serveur MCP', () => {
       'GET /api/v1/fuel-stations?lat=45.76&lng=4.84&radiusKm=5&fuel=gazole&sort=price',
     ]);
     assert.match(textOf(result), /dans un rayon de 5 km vendant du Gazole/);
+  });
+
+  it('cherche des bornes de recharge avec fuel=electricite et une puissance minimale', async () => {
+    const { client, calls } = await connect({
+      '/api/v1/fuel-stations': {
+        body: aFuelStationSearch({ stations: [], chargingStations: [aChargingStation()], brands: [] }),
+      },
+    });
+
+    const result = await client.callTool({
+      name: 'find_fuel_stations',
+      arguments: { latitude: 45.76, longitude: 4.84, fuel: 'electricite', minPowerKw: 50, sort: 'price' },
+    });
+
+    assert.notEqual(result.isError, true);
+    assert.deepEqual(calls, [
+      'GET /api/v1/fuel-stations?lat=45.76&lng=4.84&fuel=electricite&sort=price&minPowerKw=50',
+    ]);
+    assert.match(textOf(result), /1 station\(s\) de recharge .* d’au moins 50 kW/);
+    assert.match(textOf(result), /4 × 150 kW \(Combo CCS\) : 0\.59 €\/kWh TTC/);
   });
 
   it('refuse un rayon au-delà du plafond du backend sans appel réseau', async () => {

@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  formatChargeFee,
+  formatChargeOffer,
+  formatChargingStation,
   formatFavoriteFuel,
   formatFavoriteStations,
   formatFuelPrice,
   formatFuelStationSearch,
 } from './format-fuel.js';
 import {
+  aChargeOffer,
+  aChargingStation,
   aFavoriteStationDetailsList,
   aFuelPrice,
   aFuelStation,
@@ -134,5 +139,56 @@ describe('formatFavoriteStations', () => {
     const output = formatFavoriteStations(aFavoriteStationDetailsList({ stations: [] }));
 
     assert.match(output, /find_fuel_stations.*add_favorite_station/s);
+  });
+});
+
+describe('bornes de recharge', () => {
+  const electricity = { radiusKm: 10, fuel: 'electricite' as const, limit: 10 };
+
+  it('dit d’où vient le prix : déclaré, ou lu dans un texte libre et à vérifier', () => {
+    assert.equal(formatChargeOffer(aChargeOffer()), '4 × 150 kW (Combo CCS) : 0.59 €/kWh TTC (déclaré par l’opérateur)');
+    assert.equal(
+      formatChargeOffer(aChargeOffer({ count: 2, powerKw: 22, connectors: ['type2', 'ef'], pricePerKwh: 0.349, priceSource: 'irve' })),
+      '2 × 22 kW (Type 2, prise domestique) : 0.349 €/kWh TTC (lu dans le tarif publié, à vérifier)',
+    );
+    assert.match(formatChargeOffer(aChargeOffer({ pricePerKwh: null, priceSource: null })), /: tarif non communiqué$/);
+    assert.match(formatChargeOffer(aChargeOffer({ pricePerKwh: 0, free: true })), /: gratuit$/);
+  });
+
+  it('donne les frais horaires à la minute, après le prix de l’énergie', () => {
+    assert.equal(formatChargeFee({ kind: 'parking', price: 6, afterMinutes: 45 }), '+ 0.1 €/min d’occupation après 45 min');
+    assert.equal(formatChargeFee({ kind: 'flat', price: 1, afterMinutes: null }), '+ 1 € par recharge');
+    assert.match(
+      formatChargeOffer(aChargeOffer({ fees: [{ kind: 'time', price: 3, afterMinutes: null }] })),
+      /déclaré par l’opérateur\) \+ 0\.05 €\/min de charge$/,
+    );
+  });
+
+  it('n’affiche pas d’identifiant, et le tarif publié une seule fois', () => {
+    const shared = { tariffText: 'Voir appli', tariffUrl: 'https://op.example/tarifs', pricePerKwh: null, priceSource: null };
+    const output = formatChargingStation(
+      aChargingStation({ offers: [aChargeOffer(shared), aChargeOffer({ ...shared, powerKw: 22 })] }),
+    );
+
+    assert.doesNotMatch(output, /FRIONE1234/);
+    assert.equal(output.match(/Voir appli/g)?.length, 1);
+    assert.equal(output.match(/grille tarifaire/g)?.length, 1);
+    assert.match(output, /données de l’aménageur du 2026-11-20/);
+  });
+
+  it('rend les bornes, pas les stations-service, et cite la base IRVE', () => {
+    const output = formatFuelStationSearch(
+      aFuelStationSearch({ chargingStations: [aChargingStation()], brands: [{ brand: 'Ionity', stationCount: 1 }] }),
+      { ...electricity, minPowerKw: 150 },
+    );
+
+    assert.match(output, /^1 station\(s\) de recharge dans un rayon de 10 km avec des bornes d’au moins 150 kW\./);
+    assert.match(output, /- Ionity — 1 rue de la Borne 69003 Lyon — 2\.5 km — 4 point\(s\), jusqu’à 150 kW/);
+    assert.match(output, /Réseaux dans la zone : Ionity \(1\) — source base IRVE/);
+    assert.doesNotMatch(output, /TotalEnergies|OpenStreetMap/);
+  });
+
+  it('suggère quoi faire quand aucune borne ne correspond', () => {
+    assert.match(formatFuelStationSearch(aFuelStationSearch(), electricity), /Aucune borne ne correspond\. .*minPowerKw/);
   });
 });

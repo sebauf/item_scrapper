@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { BackendClient } from '../backend/client.js';
-import { FUEL_CODES, FUEL_STATION_SORTS } from '../backend/contract.js';
+import { ENERGY_CODES, FUEL_STATION_SORTS } from '../backend/contract.js';
 import { formatFavoriteStations, formatFuelStationSearch } from '../format-fuel.js';
 import { runTool, text } from './tool-result.js';
 
@@ -13,9 +13,10 @@ import { runTool, text } from './tool-result.js';
  * un argument hors bornes est refusé par le schéma, avant tout appel réseau.
  */
 
-/** Défaut et plafond du backend (`DEFAULT_RADIUS_KM`, `MAX_RADIUS_KM`). */
+/** Défaut et plafond du backend (`DEFAULT_RADIUS_KM`, `MAX_RADIUS_KM`, `MAX_MIN_POWER_KW`). */
 const DEFAULT_RADIUS_KM = 10;
 const MAX_RADIUS_KM = 30;
+const MAX_MIN_POWER_KW = 1000;
 
 /**
  * Le backend renvoie jusqu'à 200 stations — taillé pour une carte. Pour un
@@ -35,12 +36,16 @@ export function registerFuelTools(server: McpServer, backend: BackendClient): vo
   server.registerTool(
     'find_fuel_stations',
     {
-      title: 'Stations-service autour d’un point',
+      title: 'Stations-service et bornes de recharge autour d’un point',
       description:
         'Stations-service autour de coordonnées GPS (WGS 84), avec leurs prix et ruptures ' +
         'en cours, triées par distance (défaut) ou par prix. Pas de géocodage : fournir ' +
         'latitude et longitude (ex. Lyon ≈ 45.76, 4.84). Le tri par prix exige un carburant. ' +
-        'Le filtre enseigne attend le libellé exact renvoyé dans « Enseignes dans la zone ».',
+        'Le filtre enseigne attend le libellé exact renvoyé dans « Enseignes dans la zone ». ' +
+        'Avec fuel=electricite, renvoie à la place les stations de recharge (base IRVE) : ' +
+        'points regroupés par puissance et tarif, prix TTC au kWh quand il est connu ; ' +
+        'minPowerKw filtre alors la puissance, et le tri par prix met les stations sans prix ' +
+        'en dernier. « Tous les carburants » (fuel absent) ne comprend pas l’électricité.',
       inputSchema: {
         latitude: z.number().min(-90).max(90).describe('Latitude du centre de recherche'),
         longitude: z.number().min(-180).max(180).describe('Longitude du centre de recherche'),
@@ -51,14 +56,28 @@ export function registerFuelTools(server: McpServer, backend: BackendClient): vo
           .optional()
           .describe(`Rayon en km (défaut ${DEFAULT_RADIUS_KM}, au plus ${MAX_RADIUS_KM})`),
         fuel: z
-          .enum(FUEL_CODES)
+          .enum(ENERGY_CODES)
           .optional()
-          .describe('Ne garder que les stations qui vendent ce carburant (e10 = SP95-E10)'),
+          .describe(
+            'Ne garder que les stations qui vendent ce carburant (e10 = SP95-E10) ; ' +
+              'electricite = bornes de recharge',
+          ),
         sort: z
           .enum(FUEL_STATION_SORTS)
           .optional()
           .describe('Tri : distance (défaut) ou price (exige fuel)'),
-        brand: z.string().min(1).max(60).optional().describe('Enseigne, libellé exact (ex. TotalEnergies)'),
+        brand: z
+          .string()
+          .min(1)
+          .max(60)
+          .optional()
+          .describe('Enseigne, ou réseau de recharge, libellé exact (ex. TotalEnergies, Ionity)'),
+        minPowerKw: z
+          .number()
+          .positive()
+          .max(MAX_MIN_POWER_KW)
+          .optional()
+          .describe('Puissance minimale des bornes en kW (ex. 50 pour la charge rapide) — fuel=electricite seulement'),
         limit: z
           .number()
           .int()
@@ -69,7 +88,7 @@ export function registerFuelTools(server: McpServer, backend: BackendClient): vo
       },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    ({ latitude, longitude, radiusKm, fuel, sort, brand, limit }) =>
+    ({ latitude, longitude, radiusKm, fuel, sort, brand, minPowerKw, limit }) =>
       runTool(async () => {
         const result = await backend.searchFuelStations({
           latitude,
@@ -78,11 +97,13 @@ export function registerFuelTools(server: McpServer, backend: BackendClient): vo
           fuel,
           sort,
           brand,
+          minPowerKw,
         });
         return text(
           formatFuelStationSearch(result, {
             radiusKm: radiusKm ?? DEFAULT_RADIUS_KM,
             fuel,
+            minPowerKw,
             limit: limit ?? DEFAULT_LIMIT,
           }),
         );

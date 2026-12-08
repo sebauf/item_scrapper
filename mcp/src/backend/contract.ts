@@ -1,4 +1,4 @@
-import type { FuelCode, FuelStationSort, ProductSort } from './client.js';
+import type { EnergyCode, FuelCode, FuelStationSort, ProductSort } from './client.js';
 
 /**
  * Valeurs admises par le backend, pour les schémas zod des outils : un
@@ -11,6 +11,8 @@ import type { FuelCode, FuelStationSort, ProductSort } from './client.js';
  * refuserait en silence un carburant que le backend accepte.
  */
 export const FUEL_CODES = everyValueOf<FuelCode>()(['gazole', 'e10', 'sp98', 'sp95', 'e85', 'gplc']);
+/** Choix de `fuel` dans une recherche de stations : les carburants, plus l'électricité (bornes de recharge). */
+export const ENERGY_CODES = everyValueOf<EnergyCode>()([...FUEL_CODES, 'electricite']);
 export const PRODUCT_SORTS = everyValueOf<ProductSort>()(['deals', 'price_asc', 'price_desc', 'discount']);
 export const FUEL_STATION_SORTS = everyValueOf<FuelStationSort>()(['distance', 'price']);
 
