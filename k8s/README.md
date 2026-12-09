@@ -209,6 +209,62 @@ relancer simplement :
 kubectl apply -k k8s/overlays/prod
 ```
 
+## Airflow partagé : DAGs d'autres projets
+
+L'Airflow de ce dépôt sert aussi à d'autres projets (aujourd'hui
+`sebauf/job_market_view`). Leurs DAGs n'y arrivent **ni par git-sync** (tout
+commit sur la branche suivie partirait en production sans validation) **ni
+par copie dans `airflow/dags/`** (les releases des deux dépôts seraient
+liées). Chaque projet invité publie une **image de DAG** : une image busybox
+de quelques Mo qui ne contient que ses fichiers de DAG, sous
+`/dags/<projet>/`.
+
+```
+CI du projet invité ──push──▶ ghcr.io/<owner>/<projet>-dags@sha256:…
+                                        │  (digest recopié à la main)
+                                        ▼
+k8s/components/<projet>-dags ── init container ──cp──▶ emptyDir
+                                                         │ monté en lecture seule
+                                                         ▼
+                                  scheduler : /opt/airflow/dags/<projet>/
+```
+
+- **Composant Kustomize optionnel** (`k8s/components/job-market-dags/`) :
+  init container qui recopie le DAG, volume `emptyDir` monté sous
+  `/opt/airflow/dags/job_market/`, init container qui importe la pool
+  `job_market` (`airflow-pools.json`, 2 créneaux). Un overlay qui ne l'inclut
+  pas déploie Airflow exactement comme avant.
+- **Fixé par digest, jamais par tag** : `install.sh` demande le digest (Étape
+  1), le valide (`sha256:` + 64 hexadécimaux), le mémorise dans
+  `install.conf` et n'inclut le composant que s'il est renseigné. Le digest
+  est affiché dans le résumé du run « DAG — image » de la CI du projet invité.
+  L'image de DAG de job_market_view inscrit aussi le digest de son image de
+  pipeline : ce seul digest fixe le DAG **et** le code qu'il lance.
+- **Déployer une nouvelle version** : `./k8s/install.sh`, coller le nouveau
+  digest ; le Pod du scheduler change de spécification et redémarre seul.
+  **Revenir en arrière** : relancer avec l'ancien digest (ou
+  `kubectl -n price-tracker rollout undo deployment airflow-scheduler`).
+- **Retirer un projet** : `'-'` à la question du digest, puis relancer.
+- **Le webserver n'en a pas besoin** : il lit les DAGs sérialisés en base.
+- **Isolation** : les tâches du projet invité tournent dans des Pods à son
+  image, avec son propre Secret (`job-market-secrets`), dans la pool qui
+  borne ses créneaux ; ses `dag_id` sont préfixés (`job_market_…`), ce que
+  ses propres tests vérifient.
+
+Risque assumé : le scheduler dépend désormais de cette image au démarrage.
+Un digest mal recopié bloque le Pod en `Init:ImagePullBackOff` (stratégie
+`Recreate` : l'ancien Pod est déjà arrêté), d'où la validation du format par
+`install.sh` ; vérifier avec
+`kubectl -n price-tracker rollout status deployment airflow-scheduler`. Une
+fois tirée, l'image reste en cache sur le nœud (`IfNotPresent` : un digest
+ne change jamais de contenu) et un redémarrage ne dépend plus de GHCR. Si
+les packages sont privés, `ghcr-pull-secret` doit pouvoir lire ceux du
+projet invité (même propriétaire GitHub : c'est le cas).
+
+Inviter un autre projet : dupliquer `k8s/components/job-market-dags/` en
+suffixant les noms (init containers, volumes, ConfigMap) par le projet, et
+ajouter sa question de digest à `install.sh`.
+
 ## Variabiliser pour un autre environnement
 
 Dupliquer `k8s/overlays/prod` (ex. `overlays/staging`) avec un autre owner

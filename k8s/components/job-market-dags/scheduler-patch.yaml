@@ -1,0 +1,71 @@
+# Patch « strategic merge » : les listes initContainers, volumes et
+# volumeMounts sont fusionnées par nom avec celles de base/airflow-scheduler.yaml.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: airflow-scheduler
+  namespace: price-tracker
+spec:
+  template:
+    spec:
+      initContainers:
+        - name: dags-job-market
+          # Tag remplacé par un digest dans l'overlay (`images:`).
+          image: ghcr.io/REPLACE_GITHUB_OWNER/job_market_view-dags
+          # Digest immuable : l'image en cache est forcément la bonne, et le
+          # scheduler redémarre même si GHCR est injoignable.
+          imagePullPolicy: IfNotPresent
+          # Contrat d'une image de DAG : fichiers sous /dags/<projet>/, `sh`
+          # et `cp` disponibles.
+          command: ["sh", "-c", "cp -R /dags/job_market/. /target/"]
+          volumeMounts:
+            - name: dags-job-market
+              mountPath: /target
+          resources:
+            requests:
+              cpu: "10m"
+              memory: "16Mi"
+            limits:
+              cpu: "100m"
+              memory: "64Mi"
+        # `pools import` crée ou met à jour les pools du fichier, n'en supprime
+        # aucune. Même image que le scheduler : déjà en cache sur le nœud.
+        - name: airflow-pools-job-market
+          image: ghcr.io/REPLACE_GITHUB_OWNER/item_scrapper-airflow:main
+          imagePullPolicy: Always
+          command: ["airflow", "pools", "import", "/pools/airflow-pools.json"]
+          env:
+            - name: AIRFLOW__DATABASE__SQL_ALCHEMY_CONN
+              valueFrom:
+                secretKeyRef:
+                  name: price-tracker-secrets
+                  key: AIRFLOW_SQL_ALCHEMY_CONN
+          volumeMounts:
+            - name: airflow-pools-job-market
+              mountPath: /pools
+              readOnly: true
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "1Gi"
+      containers:
+        - name: scheduler
+          volumeMounts:
+            # Le scheduler parse ces DAGs et, avec LocalExecutor, exécute leurs
+            # tâches (qui ne font que lancer des Pods). Le webserver n'en a pas
+            # besoin : il lit les DAGs sérialisés en base.
+            - name: dags-job-market
+              mountPath: /opt/airflow/dags/job_market
+              readOnly: true
+      volumes:
+        # Recréé vide à chaque démarrage du Pod, puis rempli par l'init
+        # container : aucun reste d'une version précédente.
+        - name: dags-job-market
+          emptyDir:
+            sizeLimit: 16Mi
+        - name: airflow-pools-job-market
+          configMap:
+            name: airflow-pools-job-market

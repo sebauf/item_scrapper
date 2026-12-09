@@ -316,6 +316,21 @@ IRVE base being consolidated once a day. 20 min timeout, two retries after
 20 min, `max_active_runs=1`. Independent of every other DAG: it touches only
 `charging_stations`. Born paused, like every new DAG.
 
+**Shared Airflow — guest DAGs.** Other projects' DAGs (today
+`sebauf/job_market_view`) run in this Airflow without git-sync and without
+being copied into `airflow/dags/`: each guest project's CI publishes a *DAG
+image* (busybox + its DAG files under `/dags/<project>/`), and the optional
+Kustomize component `k8s/components/job-market-dags/` adds to the scheduler
+an init container that copies them into an `emptyDir` mounted read-only at
+`/opt/airflow/dags/job_market/`, plus an init container that imports the
+guest's pool (`airflow pools import`, `airflow-pools.json`). The image is
+pinned **by digest**, asked and validated by `k8s/install.sh`, which
+includes the component only when a digest is set; changing the digest is
+the only way a guest change reaches production. Guest rules (checked by the
+guest's own tests): `dag_id` prefixed (`job_market_`), every task in its
+pool, business code only in its own Pods with its own Secret. Details and
+rollback: `k8s/README.md` (« Airflow partagé »).
+
 All DAGs build their container tasks through `airflow/dags/pipeline_tasks.py`
 (listed in `.airflowignore`; importable because Airflow puts `dags_folder` on
 `sys.path`).
@@ -827,19 +842,21 @@ Key resources in `k8s/base/`:
 - `postgres.yaml` — Postgres for Airflow metadata
 - `airflow-webserver.yaml` + `airflow-scheduler.yaml` — Airflow components
 - `airflow-init-job.yaml` — initialises Airflow DB schema on first deploy
+- `../components/job-market-dags/` — optional component: guest DAG image (pinned by digest) copied into the scheduler by an init container, plus the guest's Airflow pool
 - `airflow-rbac.yaml` — ServiceAccount + RBAC so Airflow can launch Pods (KubernetesPodOperator)
 - `airflow-ingress.yaml` — Traefik ingress for the Airflow webserver
 - `configmap.env` / `secrets.env` (from `secrets.env.example`) — non-secret / secret env vars; auth keys: `BACKEND_AUTH_SECRET`, `MCP_BACKEND_AUTH_SECRET`, `AUTH_SECRET`, `AUTH_URL` (HTTPS, required), `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`, `AUTH_ALLOWED_EMAILS`, `AUTH_LEGACY_OWNER_EMAIL`, `MCP_USER_EMAIL`; quotas are plain env values in `backend-deployment.yaml` (`install.sh` asks for / generates them, including on an existing `secrets.env`)
 
 ### CI/CD (`.github/workflows/`)
 
-Seven workflows, each triggered on changes to their respective directory:
+Eight workflows, each triggered on changes to their respective directory:
 - `backend.yml` — typechecks + tests, then builds and pushes `ghcr.io/<repo>-backend:<tag>`
 - `mcp.yml` — typechecks + tests, then builds and pushes `ghcr.io/<repo>-mcp:<tag>`
 - `frontend.yml` — typechecks + tests, then builds and pushes `ghcr.io/<repo>-frontend:<tag>`
 - `pipeline.yml` — tests, then builds and pushes `ghcr.io/<repo>-pipeline:<tag>`
 - `scrapper.yml` — typechecks + tests, then builds and pushes `ghcr.io/<repo>-scrapper:<tag>`
 - `airflow.yml` — builds and pushes the custom Airflow image
+- `k8s.yml` — renders `k8s/base`, `k8s/overlays/prod` and base + the guest-DAG component with `kubectl kustomize`, checks the component reaches the scheduler, then `kubeconform -strict`
 - `e2e.yml` — builds backend + frontend, then runs the attack suite (`e2e/`) on backend/frontend/e2e changes; independent of the image workflows, make it a required check to block merges
 
 Every workflow that has tests runs them in a `test` job that the
