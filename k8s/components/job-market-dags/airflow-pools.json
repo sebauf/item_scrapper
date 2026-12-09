@@ -1,0 +1,7 @@
+{
+  "job_market": {
+    "slots": 2,
+    "description": "job_market_view : balayage France Travail puis normalisation et purge en parallèle (2 tâches au plus)",
+    "include_deferred": false
+  }
+}

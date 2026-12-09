@@ -1,0 +1,33 @@
+# Invite les DAGs de job_market_view (dépôt sebauf/job_market_view) dans
+# l'Airflow d'item_scrapper, sans git-sync ni copie dans l'image Airflow.
+#
+# La CI de job_market_view publie une « image de DAG »
+# (ghcr.io/<owner>/job_market_view-dags) qui ne contient que ses fichiers de
+# DAG, sous /dags/job_market/. Ce composant ajoute au scheduler :
+#   - un init container qui lance cette image et recopie /dags/job_market/
+#     dans un volume vide, monté en lecture seule sous
+#     /opt/airflow/dags/job_market/ ;
+#   - un init container qui crée ou met à jour la pool `job_market`
+#     (airflow-pools.json), dans laquelle toutes les tâches de ce projet
+#     tournent : sans elle, elles resteraient « scheduled » indéfiniment.
+#
+# L'image est fixée **par digest** par l'overlay qui inclut ce composant
+# (`images:` → `digest: sha256:…`), jamais par tag : rien de job_market_view
+# n'arrive en production sans que ce digest soit changé à la main, et
+# remettre l'ancien digest revient en arrière. Ce digest fixe aussi l'image
+# du pipeline que le DAG lance (elle est inscrite dans l'image de DAG).
+#
+# Composant optionnel : un overlay qui ne l'inclut pas déploie Airflow
+# exactement comme avant. Pour inviter un autre projet, dupliquer ce dossier
+# (noms des init containers, volumes et ConfigMap à suffixer par le projet).
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+configMapGenerator:
+  - name: airflow-pools-job-market
+    namespace: price-tracker
+    files:
+      - airflow-pools.json
+
+patches:
+  - path: scheduler-patch.yaml

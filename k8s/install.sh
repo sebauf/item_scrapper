@@ -123,6 +123,7 @@ require_cmd openssl
 GITHUB_OWNER=""
 IMAGE_TAG="main"
 AIRFLOW_DOMAIN=""
+JOB_MARKET_DAGS_DIGEST=""
 GHCR_PRIVATE=""
 GHCR_USERNAME=""
 if [[ -f "$CONF_FILE" ]]; then
@@ -157,6 +158,24 @@ if [[ "$ASSUME_YES" != "true" ]]; then
   fi
 fi
 
+# DAGs invités dans l'Airflow partagé (k8s/components/job-market-dags) : une
+# image de DAG publiée par la CI de job_market_view, fixée par digest. Vide =
+# composant non inclus, Airflow déployé comme avant.
+if [[ "$ASSUME_YES" != "true" ]]; then
+  read -r -p "Digest de l'image de DAG job_market_view (sha256:…, Entrée = ${JOB_MARKET_DAGS_DIGEST:-aucun} ; '-' = retirer): " __reply
+  if [[ "$__reply" == "-" ]]; then
+    JOB_MARKET_DAGS_DIGEST=""
+  else
+    JOB_MARKET_DAGS_DIGEST="${__reply:-$JOB_MARKET_DAGS_DIGEST}"
+  fi
+fi
+# Un digest mal recopié bloquerait le scheduler sur ImagePullBackOff (stratégie
+# Recreate : l'ancien Pod est déjà arrêté) : on refuse tout autre format.
+if [[ -n "$JOB_MARKET_DAGS_DIGEST" && ! "$JOB_MARKET_DAGS_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+  err "Digest invalide : « $JOB_MARKET_DAGS_DIGEST » (attendu : sha256: suivi de 64 caractères hexadécimaux)."
+  exit 1
+fi
+
 # ---------------------------------------------------------------------------
 info "Étape 2 — Packages GHCR privés ?"
 if [[ -z "$GHCR_PRIVATE" ]]; then
@@ -175,6 +194,7 @@ cat > "$CONF_FILE" <<EOF
 GITHUB_OWNER=${GITHUB_OWNER}
 IMAGE_TAG=${IMAGE_TAG}
 AIRFLOW_DOMAIN=${AIRFLOW_DOMAIN}
+JOB_MARKET_DAGS_DIGEST=${JOB_MARKET_DAGS_DIGEST}
 GHCR_PRIVATE=${GHCR_PRIVATE}
 GHCR_USERNAME=${GHCR_USERNAME}
 EOF
@@ -338,6 +358,16 @@ kind: Kustomization
 
 resources:
   - ../../base
+EOF
+  if [[ -n "$JOB_MARKET_DAGS_DIGEST" ]]; then
+    cat <<EOF
+
+# DAGs de job_market_view, image fixée par digest (cf. le composant).
+components:
+  - ../../components/job-market-dags
+EOF
+  fi
+  cat <<EOF
 
 images:
   - name: ghcr.io/REPLACE_GITHUB_OWNER/item_scrapper-backend
@@ -352,6 +382,15 @@ images:
   - name: ghcr.io/REPLACE_GITHUB_OWNER/item_scrapper-airflow
     newName: ghcr.io/${GITHUB_OWNER}/item_scrapper-airflow
     newTag: "${IMAGE_TAG}"
+EOF
+  if [[ -n "$JOB_MARKET_DAGS_DIGEST" ]]; then
+    cat <<EOF
+  - name: ghcr.io/REPLACE_GITHUB_OWNER/job_market_view-dags
+    newName: ghcr.io/${GITHUB_OWNER}/job_market_view-dags
+    digest: "${JOB_MARKET_DAGS_DIGEST}"
+EOF
+  fi
+  cat <<EOF
 
 configMapGenerator:
   - name: price-tracker-config
@@ -405,6 +444,7 @@ echo "  Frontend          : catch-all (tous les hostnames)"
 echo "  Backend           : interne au cluster (ClusterIP, aucun ingress)"
 echo "  MCP               : exposé sur <n'importe quel hostname>/mcp, jeton requis"
 echo "  Airflow           : ${AIRFLOW_DOMAIN:+ingress airflow.$AIRFLOW_DOMAIN + }NodePort 30808"
+echo "  DAGs job_market   : ${JOB_MARKET_DAGS_DIGEST:-non inclus}"
 echo "  secrets.env       : $([[ "$GENERATE_SECRETS" == "true" ]] && echo "régénéré" || echo "conservé")"
 if ! confirm "Lancer 'kubectl apply -k k8s/overlays/local' maintenant ?" y; then
   warn "Apply non lancé. Tu peux le faire manuellement plus tard avec :"

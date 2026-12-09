@@ -4,6 +4,12 @@ kind: Kustomization
 resources:
   - ../../base
 
+# DAGs invités dans l'Airflow partagé (cf. k8s/components/job-market-dags) :
+# décommenter avec l'entrée `images:` correspondante plus bas. install.sh le
+# fait tout seul quand on lui donne le digest.
+# components:
+#   - ../../components/job-market-dags
+
 # Remplace ghcr.io/REPLACE_GITHUB_OWNER/<image> par le vrai repo GitHub.
 # Pour un autre owner/tag : `kustomize edit set image` dans ce dossier,
 # ou dupliquer cet overlay.
@@ -20,6 +26,11 @@ images:
   - name: ghcr.io/REPLACE_GITHUB_OWNER/item_scrapper-airflow
     newName: ghcr.io/YOUR_GITHUB_USERNAME/item_scrapper-airflow
     newTag: main
+  # Image de DAG d'un projet invité : **toujours par digest**, jamais par tag.
+  # Digest affiché dans le résumé du run « DAG — image » de sa CI.
+  # - name: ghcr.io/REPLACE_GITHUB_OWNER/job_market_view-dags
+  #   newName: ghcr.io/YOUR_GITHUB_USERNAME/job_market_view-dags
+  #   digest: sha256:<64 caractères hexadécimaux>
 
 # IMAGE_REGISTRY (utilisé par le DAG pour les images scrapper/pipeline lancées
 # dynamiquement par KubernetesPodOperator) doit suivre le même owner.
